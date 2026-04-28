@@ -15,6 +15,7 @@ export type EventRecord = {
   guildId: string;
   guildName: string;
   eventName: string;
+  eventFormat: "online" | "in_person" | "hybrid";
   startDate: string;
   endDate: string;
   timezone: string;
@@ -38,6 +39,8 @@ export type WorkStyle = {
 export type Availability = {
   full_event: boolean;
   hours_available: number;
+  timezone?: string;
+  working_hours?: string;
 };
 
 export type Participant = {
@@ -51,8 +54,11 @@ export type Participant = {
   roles_to_avoid: string[];
   strongest_skills: string[];
   can_ship: string[];
+  previous_builds: string[];
+  domain_expertise: string;
   goal_for_event: string;
   intensity_level: string;
+  ai_workflow: string;
   preferred_work_style: WorkStyle;
   availability: Availability;
   teammates_wanted: string[];
@@ -75,6 +81,26 @@ export type MatchResult = {
   what_you_add_to_them: string;
   risks: string[];
   suggested_next_step: string;
+};
+
+export type TeamMatchResult = {
+  members: Array<{ participant_id: string; discord_user_id?: string; name: string; capability: string }>;
+  match_score: number;
+  main_reason: string;
+  capability_coverage: string;
+  evidence_summary: string;
+  risks: string[];
+  suggested_next_step: string;
+};
+
+export type MatchingRound = {
+  roundId: string;
+  eventId: string;
+  status: "published";
+  createdByDiscordUserId: string;
+  participantCount: number;
+  createdAt: number;
+  publishedAt: number;
 };
 
 export type OrganizerSession = {

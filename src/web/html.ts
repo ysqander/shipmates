@@ -117,6 +117,13 @@ export function eventFormPage(user: OrganizerSession): string {
       <form class="form" method="post" action="/events">
         <label>Event name<input name="event_name" required placeholder="Spring AI Hackathon"></label>
         <label>Discord server<select name="guild_id" required>${guildOptions}</select></label>
+        <label>Event format
+          <select name="event_format" required>
+            <option value="online" selected>Online</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="in_person">In person</option>
+          </select>
+        </label>
         <div class="grid-two">
           <label>Start date<input type="date" name="start_date"></label>
           <label>End date<input type="date" name="end_date"></label>
@@ -150,21 +157,33 @@ export function dashboardPage(user: OrganizerSession, event: EventRecord, partic
       <div class="metrics">
         <div><small>Signup</small><strong>${event.signupOpen ? "Open" : "Closed"}</strong></div>
         <div><small>Participants</small><strong>${participantCount}</strong></div>
-        <div><small>Discord model</small><strong>Interactions</strong></div>
+        <div><small>Format</small><strong>${escapeHtml(formatEventFormat(event.eventFormat))}</strong></div>
       </div>
       <div class="details">
         <h2>Event configuration</h2>
         <dl>
+          <dt>Format</dt><dd>${escapeHtml(formatEventFormat(event.eventFormat))}</dd>
           <dt>Dates</dt><dd>${escapeHtml(event.startDate || "Not set")} - ${escapeHtml(event.endDate || "Not set")}</dd>
           <dt>Timezone</dt><dd>${escapeHtml(event.timezone)}</dd>
           <dt>Tracks</dt><dd>${escapeHtml(event.tracks.join(", ") || "No tracks configured")}</dd>
         </dl>
       </div>
       <div class="details">
-        <h2>Discord checks</h2>
-        <p>Set the Discord Interactions Endpoint URL to <code>/discord/interactions</code>, then run <code>/event_status</code> in the server.</p>
+        <h2>Setup checklist</h2>
+        <ol class="setup-list">
+          <li><span>1</span><p>Install the Discord app in <strong>${escapeHtml(event.guildName)}</strong>.</p></li>
+          <li><span>2</span><p>Run <code>/event_status</code> in Discord to confirm this event is connected.</p></li>
+          <li><span>3</span><p>Share <code>/signup</code> with participants while signup is ${event.signupOpen ? "open" : "closed"}.</p></li>
+          <li><span>4</span><p>Use <code>/matches</code> privately after enough participants have confirmed profiles.</p></li>
+        </ol>
       </div>
     </section>`,
     user
   );
+}
+
+function formatEventFormat(value: EventRecord["eventFormat"]): string {
+  if (value === "in_person") return "In person";
+  if (value === "hybrid") return "Hybrid";
+  return "Online";
 }

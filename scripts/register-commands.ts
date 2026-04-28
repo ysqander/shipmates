@@ -1,5 +1,6 @@
 const applicationId = process.env.DISCORD_APPLICATION_ID;
 const botToken = process.env.DISCORD_BOT_TOKEN;
+const guildId = process.env.DISCORD_GUILD_ID;
 
 if (!applicationId || !botToken) {
   throw new Error("DISCORD_APPLICATION_ID and DISCORD_BOT_TOKEN are required");
@@ -16,7 +17,28 @@ const commands = [
   },
   {
     name: "matches",
-    description: "Get your private Shipmates recommendations."
+    description: "Get your latest published Shipmates team suggestions."
+  },
+  {
+    name: "matching_round",
+    description: "Preview, publish, or inspect organizer-controlled matching rounds.",
+    options: [
+      {
+        type: 1,
+        name: "preview",
+        description: "Preview whether the current event is ready for a matching round."
+      },
+      {
+        type: 1,
+        name: "publish",
+        description: "Publish a new matching round from the current confirmed profiles."
+      },
+      {
+        type: 1,
+        name: "status",
+        description: "Show the latest published matching round."
+      }
+    ]
   },
   {
     name: "event_status",
@@ -24,7 +46,11 @@ const commands = [
   }
 ];
 
-const response = await fetch(`https://discord.com/api/v10/applications/${applicationId}/commands`, {
+const route = guildId
+  ? `https://discord.com/api/v10/applications/${applicationId}/guilds/${guildId}/commands`
+  : `https://discord.com/api/v10/applications/${applicationId}/commands`;
+
+const response = await fetch(route, {
   method: "PUT",
   headers: {
     Authorization: `Bot ${botToken}`,
@@ -37,6 +63,6 @@ if (!response.ok) {
   throw new Error(`Command registration failed: ${response.status} ${await response.text()}`);
 }
 
-console.log(`Registered ${commands.length} Shipmates commands.`);
+console.log(`Registered ${commands.length} Shipmates commands${guildId ? ` for guild ${guildId}` : " globally"}.`);
 
 export {};

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { topMatches } from "../src/matching/scorer";
+import { teamsSummary } from "../src/matching/format";
+import { topTeamSuggestions } from "../src/matching/scorer";
 import type { Participant } from "../src/types";
 
 const base: Participant = {
@@ -9,14 +10,17 @@ const base: Participant = {
   name: "Avery",
   team_status: "looking",
   track_interests: ["voice_ai", "developer_tools"],
-  desired_role: "backend",
+  desired_role: "ai_product_builder",
   roles_to_avoid: ["pitch"],
-  strongest_skills: ["python", "fastapi", "postgres"],
-  can_ship: ["api integration", "deployment"],
+  strongest_skills: ["ai prototyping", "product scope"],
+  can_ship: ["ai workflow", "demo scope"],
+  previous_builds: ["shipped an AI onboarding assistant", "built a Discord workflow prototype"],
+  domain_expertise: "developer tools",
   goal_for_event: "win",
   intensity_level: "intense",
+  ai_workflow: "ai_native_prototyper",
   availability: { full_event: true, hours_available: 26 },
-  teammates_wanted: ["frontend", "pitch"],
+  teammates_wanted: ["systems_api_integrator", "growth_story_pitch"],
   preferred_work_style: {
     speed_vs_quality: "balanced",
     decision_style: "consensus",
@@ -28,33 +32,82 @@ const base: Participant = {
 };
 
 describe("matching scorer", () => {
-  it("keeps deterministic role-complement recommendations", () => {
-    const maya: Participant = {
+  it("suggests balanced teams driven by capability coverage and past builds", () => {
+    const integrator: Participant = {
       ...base,
       participant_id: "p2",
-      discord_user_id: "u2",
+      discord_user_id: "100000000000000002",
       name: "Maya",
-      desired_role: "frontend",
+      desired_role: "systems_api_integrator",
       roles_to_avoid: [],
-      strongest_skills: ["react", "typescript", "ui"],
-      teammates_wanted: ["backend", "ai_ml"]
+      strongest_skills: ["typescript", "api integration"],
+      previous_builds: ["built a payments API demo", "shipped a Cloudflare Worker integration"],
+      ai_workflow: "ai_code_reviewer",
+      teammates_wanted: ["ai_product_builder", "data_eval_builder"]
     };
-    const noah: Participant = {
+    const story: Participant = {
       ...base,
       participant_id: "p3",
       discord_user_id: "u3",
       name: "Noah",
-      track_interests: ["healthcare"],
-      desired_role: "product",
+      desired_role: "growth_story_pitch",
+      previous_builds: ["created a winning demo narrative for a hackathon"],
       goal_for_event: "portfolio",
       intensity_level: "moderate",
+      ai_workflow: "ai_quality_skeptic",
       proof_links: []
     };
+    const evals: Participant = {
+      ...base,
+      participant_id: "p4",
+      discord_user_id: "u4",
+      name: "Rin",
+      desired_role: "data_eval_builder",
+      previous_builds: ["built an eval harness for an AI search tool"],
+      ai_workflow: "ai_eval_builder"
+    };
 
-    const matches = topMatches(base, [base, noah, maya]);
+    const teams = topTeamSuggestions(base, [base, story, integrator, evals]);
 
-    expect(matches[0].recommended_participant).toBe("Maya");
-    expect(matches[0].match_score).toBeGreaterThan(matches[1].match_score);
-    expect(matches[0].main_reason).toContain("backend + frontend");
+    expect(new Set(teams[0].members.map((member) => member.name))).toEqual(new Set(["Avery", "Maya", "Noah", "Rin"]));
+    expect(teams[0].capability_coverage).toContain("systems_api_integrator");
+    expect(teams[0].evidence_summary).toContain("profiles include concrete past builds");
+  });
+
+  it("keeps team summaries inside Discord's interaction message size", () => {
+    const integrator: Participant = {
+      ...base,
+      participant_id: "p2",
+      discord_user_id: "100000000000000002",
+      name: "Maya With A Deliberately Long Demo Name",
+      desired_role: "systems_api_integrator",
+      previous_builds: ["built a payments API demo", "shipped a Cloudflare Worker integration"],
+      ai_workflow: "ai_code_reviewer"
+    };
+    const story: Participant = {
+      ...base,
+      participant_id: "p3",
+      discord_user_id: "100000000000000003",
+      name: "Noah With A Deliberately Long Story Name",
+      desired_role: "growth_story_pitch",
+      previous_builds: ["created a winning demo narrative for a hackathon"],
+      proof_links: []
+    };
+    const evals: Participant = {
+      ...base,
+      participant_id: "p4",
+      discord_user_id: "100000000000000004",
+      name: "Rin With A Deliberately Long Evals Name",
+      desired_role: "data_eval_builder",
+      previous_builds: ["built an eval harness for an AI search tool"],
+      ai_workflow: "ai_eval_builder"
+    };
+
+    const teams = topTeamSuggestions(base, [base, story, integrator, evals]);
+    const summary = teamsSummary(base.name, teams);
+
+    expect(summary).toContain("Balanced team suggestions");
+    expect(summary).toContain("<@100000000000000002>");
+    expect(summary.length).toBeLessThanOrEqual(1600);
   });
 });

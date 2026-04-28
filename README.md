@@ -56,11 +56,20 @@ Register slash commands:
 npm run register:commands
 ```
 
+For immediate testing in one server, set `DISCORD_GUILD_ID` when registering commands:
+
+```bash
+DISCORD_GUILD_ID=your_test_server_id npm run register:commands
+```
+
 Commands:
 
-- `/signup` starts or edits a participant profile with modals, selects, and buttons.
+- `/signup` starts or edits a participant profile with past-build examples, capability categories, domain expertise, AI workflow, availability, and event tracks.
 - `/profile` shows the saved profile privately.
-- `/matches` returns private top matches.
+- `/matches` returns private balanced team suggestions for 3-5 person hackathon teams.
+- `/matching_round preview` checks whether the current event is ready for a matching round.
+- `/matching_round publish` snapshots confirmed profiles and publishes private team suggestions.
+- `/matching_round status` shows the latest published matching round.
 - `/event_status` shows the current server's event configuration privately.
 
 ## Deploy

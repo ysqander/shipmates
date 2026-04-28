@@ -1,30 +1,39 @@
 import {
-  candidateParticipants,
   countParticipants,
+  createMatchingRound,
   deleteDraft,
   getDraft,
   getEventByGuild,
+  getLatestMatchingRound,
+  getLatestPublishedSuggestions,
   getParticipantByDiscordUser,
+  listParticipants,
   saveDraft,
+  saveMatchingRoundSuggestion,
   upsertParticipant
 } from "../db/repository";
 import {
   COMMUNICATION_OPTIONS,
   DECISION_OPTIONS,
   SPEED_OPTIONS,
-  matchesSummary,
+  TIMEZONE_OPTIONS,
+  WORKING_HOURS_OPTIONS,
+  invalidProofLinks,
   normalizeChoice,
+  parseBuildExamples,
   parseList,
   parseProofLinks,
-  profileSummary
+  profileSummary,
+  teamsSummary
 } from "../matching/format";
-import { topMatches } from "../matching/scorer";
+import { topTeamSuggestions } from "../matching/scorer";
 import type { Env, EventRecord, Participant, SignupDraft } from "../types";
 import {
   InteractionResponseType,
   choicesMessage,
   ephemeralMessage,
   goalMessage,
+  onlineLogisticsMessage,
   reviewMessage,
   signupDetailsModal,
   signupProfileModal
@@ -39,6 +48,7 @@ type DiscordInteraction = {
     name?: string;
     custom_id?: string;
     values?: string[];
+    options?: Array<{ name: string; type: number; value?: string; options?: Array<{ name: string; type: number; value?: string }> }>;
     components?: Array<{ components?: Array<{ custom_id: string; value?: string }> }>;
   };
 };
@@ -57,8 +67,20 @@ function modalValues(interaction: DiscordInteraction): Record<string, string> {
   return values;
 }
 
+function subcommandName(interaction: DiscordInteraction): string {
+  return interaction.data?.options?.[0]?.name || "status";
+}
+
 async function eventForInteraction(env: Env, interaction: DiscordInteraction): Promise<EventRecord | null> {
   return interaction.guild_id ? getEventByGuild(env.DB, interaction.guild_id) : null;
+}
+
+function needsOnlineLogistics(event: EventRecord): boolean {
+  return event.eventFormat === "online" || event.eventFormat === "hybrid";
+}
+
+function normalizeExactChoice(value: string | undefined, allowed: string[], fallback: string): string {
+  return allowed.includes(value || "") ? String(value) : fallback;
 }
 
 function participantFromDraft(draft: SignupDraft, eventId: string, discordUserId: string): Participant {
@@ -73,12 +95,15 @@ function participantFromDraft(draft: SignupDraft, eventId: string, discordUserId
     roles_to_avoid: draft.roles_to_avoid || [],
     strongest_skills: draft.strongest_skills || [],
     can_ship: draft.can_ship || [],
+    previous_builds: draft.previous_builds || [],
+    domain_expertise: draft.domain_expertise || "",
     goal_for_event: draft.goal_for_event || "learn",
     intensity_level: draft.intensity_level || "moderate",
+    ai_workflow: draft.ai_workflow || "ai_native_prototyper",
     preferred_work_style: draft.preferred_work_style || {
       speed_vs_quality: "balanced",
       decision_style: "consensus",
-      communication_style: "frequent_sync"
+      communication_style: "not_collected"
     },
     availability: draft.availability || { full_event: false, hours_available: 0 },
     teammates_wanted: draft.teammates_wanted || [],
@@ -92,9 +117,9 @@ function applyChoiceDefaults(event: EventRecord, draft: SignupDraft): SignupDraf
   const tracks = event.tracks.length > 0 ? event.tracks : ["voice_ai", "developer_tools", "healthcare", "education", "ai"];
   return {
     ...draft,
-    desired_role: draft.desired_role || "backend",
+    desired_role: draft.desired_role || "ai_product_builder",
     roles_to_avoid: draft.roles_to_avoid || [],
-    teammates_wanted: draft.teammates_wanted && draft.teammates_wanted.length > 0 ? draft.teammates_wanted : ["frontend"],
+    teammates_wanted: draft.teammates_wanted && draft.teammates_wanted.length > 0 ? draft.teammates_wanted : ["systems_api_integrator"],
     track_interests: draft.track_interests && draft.track_interests.length > 0 ? draft.track_interests : tracks.slice(0, 1)
   };
 }
@@ -103,7 +128,30 @@ function applyGoalDefaults(draft: SignupDraft): SignupDraft {
   return {
     ...draft,
     goal_for_event: draft.goal_for_event || "win",
-    intensity_level: draft.intensity_level || "intense"
+    intensity_level: draft.intensity_level || "intense",
+    ai_workflow: draft.ai_workflow || "ai_native_prototyper",
+    preferred_work_style: {
+      speed_vs_quality: draft.preferred_work_style?.speed_vs_quality || "balanced",
+      decision_style: draft.preferred_work_style?.decision_style || "consensus",
+      communication_style: draft.preferred_work_style?.communication_style || "not_collected"
+    }
+  };
+}
+
+function applyOnlineDefaults(draft: SignupDraft): SignupDraft {
+  return {
+    ...draft,
+    preferred_work_style: {
+      speed_vs_quality: draft.preferred_work_style?.speed_vs_quality || "balanced",
+      decision_style: draft.preferred_work_style?.decision_style || "consensus",
+      communication_style: draft.preferred_work_style?.communication_style || "frequent_sync"
+    },
+    availability: {
+      full_event: draft.availability?.full_event || false,
+      hours_available: draft.availability?.hours_available || 0,
+      timezone: draft.availability?.timezone || "UTC",
+      working_hours: draft.availability?.working_hours || "flexible"
+    }
   };
 }
 
@@ -111,7 +159,10 @@ async function handleSignupCommand(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this Discord server yet.");
   if (!event.signupOpen) return ephemeralMessage(`Signup is closed for **${event.eventName}**.`);
-  const existing = await getParticipantByDiscordUser(env.DB, event.eventId, actorId(interaction));
+  const userId = actorId(interaction);
+  const activeDraft = await getDraft(env.DB, event.eventId, userId);
+  const existing = activeDraft || (await getParticipantByDiscordUser(env.DB, event.eventId, userId));
+  if (!activeDraft && existing) await saveDraft(env.DB, event.eventId, userId, existing);
   return signupProfileModal(existing || undefined);
 }
 
@@ -126,11 +177,15 @@ async function handleProfileCommand(env: Env, interaction: DiscordInteraction) {
 async function handleMatchesCommand(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
-  const participant = await getParticipantByDiscordUser(env.DB, event.eventId, actorId(interaction));
+  const userId = actorId(interaction);
+  const participant = await getParticipantByDiscordUser(env.DB, event.eventId, userId);
   if (!participant) return ephemeralMessage("No profile found. Run `/signup` first.");
-  const candidates = await candidateParticipants(env.DB, event.eventId, participant);
-  const ranked = topMatches(participant, candidates, 5);
-  return ephemeralMessage(matchesSummary(participant.name, ranked));
+  const published = await getLatestPublishedSuggestions(env.DB, event.eventId, userId);
+  if (!published) {
+    return ephemeralMessage("No published matching round yet. Ask an organizer to run `/matching_round publish` after enough people have signed up.");
+  }
+  const roundDate = new Date(published.round.publishedAt * 1000).toISOString();
+  return ephemeralMessage(`Latest matching round: \`${roundDate}\`\n\n${teamsSummary(participant.name, published.suggestions)}`);
 }
 
 async function handleEventStatusCommand(env: Env, interaction: DiscordInteraction) {
@@ -139,7 +194,47 @@ async function handleEventStatusCommand(env: Env, interaction: DiscordInteractio
   const status = event.signupOpen ? "open" : "closed";
   const total = await countParticipants(env.DB, event.eventId);
   return ephemeralMessage(
-    `**${event.eventName}**\nSignup: \`${status}\`\nParticipants: \`${total}\`\nMatching channel: \`${event.matchingChannelId || "not set"}\``
+    `**${event.eventName}**\nFormat: \`${event.eventFormat}\`\nSignup: \`${status}\`\nParticipants: \`${total}\`\nMatching channel: \`${event.matchingChannelId || "not set"}\``
+  );
+}
+
+async function handleMatchingRoundCommand(env: Env, interaction: DiscordInteraction) {
+  const event = await eventForInteraction(env, interaction);
+  if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
+  const action = subcommandName(interaction);
+  const participants = await listParticipants(env.DB, event.eventId);
+
+  if (action === "preview") {
+    const readyCount = participants.length;
+    const eligibleCount = participants.filter((participant) => topTeamSuggestions(participant, participants, 3).length > 0).length;
+    return ephemeralMessage(
+      `Matching round preview for **${event.eventName}**:\nParticipants: \`${readyCount}\`\nParticipants with team suggestions: \`${eligibleCount}\`\nSuggested team size: \`3-5 people\`\nPublish with \`/matching_round publish\` when you are ready.`
+    );
+  }
+
+  if (action === "publish") {
+    if (participants.length < 3) {
+      return ephemeralMessage("Need at least 3 confirmed participant profiles before publishing a matching round.");
+    }
+    const round = await createMatchingRound(env.DB, event.eventId, actorId(interaction), participants.length);
+    let suggestionsSaved = 0;
+    for (const participant of participants) {
+      const suggestions = topTeamSuggestions(participant, participants, 3);
+      await saveMatchingRoundSuggestion(env.DB, round.roundId, event.eventId, participant, suggestions);
+      if (suggestions.length > 0) suggestionsSaved += 1;
+    }
+    return ephemeralMessage(
+      `Published matching round for **${event.eventName}**.\nRound: \`${round.roundId}\`\nProfiles snapshotted: \`${participants.length}\`\nParticipants with suggestions: \`${suggestionsSaved}\`\nParticipants can now run \`/matches\`.`
+    );
+  }
+
+  const latest = await getLatestMatchingRound(env.DB, event.eventId);
+  if (!latest) {
+    return ephemeralMessage(`No matching round has been published for **${event.eventName}** yet. Run \`/matching_round preview\` first.`);
+  }
+  const publishedAt = new Date(latest.publishedAt * 1000).toISOString();
+  return ephemeralMessage(
+    `Latest matching round for **${event.eventName}**:\nRound: \`${latest.roundId}\`\nPublished: \`${publishedAt}\`\nProfiles snapshotted: \`${latest.participantCount}\``
   );
 }
 
@@ -149,12 +244,18 @@ async function handleProfileModal(env: Env, interaction: DiscordInteraction) {
   const userId = actorId(interaction);
   const values = modalValues(interaction);
   const existing = (await getDraft(env.DB, event.eventId, userId)) || {};
+  const badLinks = invalidProofLinks(values.proof_links);
+  if (badLinks.length > 0) {
+    return ephemeralMessage("Work example links must be valid http or https URLs. Run `/signup` to update your draft.");
+  }
   const draft = applyChoiceDefaults(event, {
     ...existing,
     name: values.name?.trim(),
-    strongest_skills: parseList(values.strongest_skills),
+    previous_builds: parseBuildExamples(values.previous_builds),
+    strongest_skills: parseBuildExamples(values.previous_builds),
     can_ship: parseList(values.can_ship),
-    bad_fit_team_description: values.bad_fit_team_description?.trim() || ""
+    domain_expertise: values.domain_expertise?.trim() || "",
+    proof_links: parseProofLinks(values.proof_links)
   });
   await saveDraft(env.DB, event.eventId, userId, draft);
   return choicesMessage(event, draft);
@@ -167,15 +268,24 @@ async function handleDetailsModal(env: Env, interaction: DiscordInteraction) {
   const values = modalValues(interaction);
   const existing = (await getDraft(env.DB, event.eventId, userId)) || {};
   const hours = Number.parseInt(values.hours_available || "0", 10);
+  if (!Number.isFinite(hours) || hours < 1 || hours > 96) {
+    return ephemeralMessage("Hours available must be a number between 1 and 96. Run `/signup` to update your draft.");
+  }
   const draft: SignupDraft = {
     ...existing,
-    availability: { full_event: Number.isFinite(hours) && hours >= 20, hours_available: Number.isFinite(hours) ? Math.max(0, hours) : 0 },
-    preferred_work_style: {
-      speed_vs_quality: normalizeChoice(values.speed_vs_quality, SPEED_OPTIONS, "balanced"),
-      decision_style: normalizeChoice(values.decision_style, DECISION_OPTIONS, "consensus"),
-      communication_style: normalizeChoice(values.communication_style, COMMUNICATION_OPTIONS, "frequent_sync")
+    availability: {
+      full_event: hours >= 20,
+      hours_available: hours,
+      timezone: existing.availability?.timezone,
+      working_hours: existing.availability?.working_hours
     },
-    proof_links: parseProofLinks(values.proof_links)
+    preferred_work_style: {
+      speed_vs_quality: normalizeChoice(existing.preferred_work_style?.speed_vs_quality, SPEED_OPTIONS, "balanced"),
+      decision_style: normalizeChoice(existing.preferred_work_style?.decision_style, DECISION_OPTIONS, "consensus"),
+      communication_style: needsOnlineLogistics(event)
+        ? normalizeChoice(existing.preferred_work_style?.communication_style, COMMUNICATION_OPTIONS, "frequent_sync")
+        : "not_collected"
+    }
   };
   await saveDraft(env.DB, event.eventId, userId, draft);
   const profile = participantFromDraft(draft, event.eventId, userId);
@@ -194,6 +304,34 @@ async function handleComponent(env: Env, interaction: DiscordInteraction) {
     const values = interaction.data?.values || [];
     if (["desired_role", "goal_for_event", "intensity_level"].includes(field)) {
       (draft as Record<string, unknown>)[field] = values[0];
+    } else if (field === "ai_workflow") {
+      draft.ai_workflow = values[0];
+    } else if (["speed_vs_quality", "decision_style", "communication_style"].includes(field)) {
+      const currentWorkStyle = {
+        speed_vs_quality: draft.preferred_work_style?.speed_vs_quality || "balanced",
+        decision_style: draft.preferred_work_style?.decision_style || "consensus",
+        communication_style: draft.preferred_work_style?.communication_style || (needsOnlineLogistics(event) ? "frequent_sync" : "not_collected")
+      };
+      const selected = values[0];
+      if (field === "speed_vs_quality") currentWorkStyle.speed_vs_quality = normalizeChoice(selected, SPEED_OPTIONS, "balanced");
+      if (field === "decision_style") currentWorkStyle.decision_style = normalizeChoice(selected, DECISION_OPTIONS, "consensus");
+      if (field === "communication_style") currentWorkStyle.communication_style = normalizeChoice(selected, COMMUNICATION_OPTIONS, "frequent_sync");
+      draft.preferred_work_style = currentWorkStyle;
+    } else if (["timezone", "working_hours"].includes(field)) {
+      draft.preferred_work_style = {
+        speed_vs_quality: draft.preferred_work_style?.speed_vs_quality || "balanced",
+        decision_style: draft.preferred_work_style?.decision_style || "consensus",
+        communication_style: draft.preferred_work_style?.communication_style || (needsOnlineLogistics(event) ? "frequent_sync" : "not_collected")
+      };
+      const currentAvailability = {
+        full_event: draft.availability?.full_event || false,
+        hours_available: draft.availability?.hours_available || 0,
+        timezone: draft.availability?.timezone || "UTC",
+        working_hours: draft.availability?.working_hours || "flexible"
+      };
+      if (field === "timezone") currentAvailability.timezone = normalizeExactChoice(values[0], TIMEZONE_OPTIONS, "UTC");
+      if (field === "working_hours") currentAvailability.working_hours = normalizeChoice(values[0], WORKING_HOURS_OPTIONS, "flexible");
+      draft.availability = currentAvailability;
     } else {
       (draft as Record<string, unknown>)[field] = values;
     }
@@ -209,7 +347,13 @@ async function handleComponent(env: Env, interaction: DiscordInteraction) {
   if (customId === "signup_to_details") {
     const goalDraft = applyGoalDefaults(draft);
     await saveDraft(env.DB, event.eventId, userId, goalDraft);
+    if (needsOnlineLogistics(event)) return onlineLogisticsMessage(applyOnlineDefaults(goalDraft));
     return signupDetailsModal(goalDraft);
+  }
+  if (customId === "signup_to_details_modal") {
+    const onlineDraft = applyOnlineDefaults(draft);
+    await saveDraft(env.DB, event.eventId, userId, onlineDraft);
+    return signupDetailsModal(onlineDraft);
   }
   if (customId === "signup_edit") return signupProfileModal(draft);
   if (customId === "signup_cancel") {
@@ -240,6 +384,7 @@ export async function handleDiscordInteraction(env: Env, interaction: DiscordInt
     if (name === "profile") return handleProfileCommand(env, interaction);
     if (name === "matches") return handleMatchesCommand(env, interaction);
     if (name === "event_status") return handleEventStatusCommand(env, interaction);
+    if (name === "matching_round") return handleMatchingRoundCommand(env, interaction);
   }
   if (interaction.type === 3) return handleComponent(env, interaction);
   if (interaction.type === 5) {

@@ -90,6 +90,7 @@ export function webRoutes(): Hono<HonoEnv> {
       guildId: guild.id,
       guildName: guild.name,
       eventName: String(form.get("event_name") || "").trim(),
+      eventFormat: normalizeEventFormat(String(form.get("event_format") || "online")),
       startDate: String(form.get("start_date") || ""),
       endDate: String(form.get("end_date") || ""),
       timezone: String(form.get("timezone") || "UTC").trim() || "UTC",
@@ -110,4 +111,8 @@ export function webRoutes(): Hono<HonoEnv> {
   });
 
   return app;
+}
+
+function normalizeEventFormat(value: string): "online" | "in_person" | "hybrid" {
+  return value === "in_person" || value === "hybrid" ? value : "online";
 }

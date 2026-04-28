@@ -62,6 +62,7 @@ describe("web routes", () => {
 
     expect(callback.status).toBe(303);
     expect(text).toContain("Managed");
+    expect(text).toContain("Event format");
     expect(text).not.toContain("Readonly");
     vi.unstubAllGlobals();
   });

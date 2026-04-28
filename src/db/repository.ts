@@ -1,4 +1,4 @@
-import type { EventRecord, OrganizerSession, Participant, ProofLink, SignupDraft } from "../types";
+import type { EventRecord, MatchingRound, OrganizerSession, Participant, ProofLink, SignupDraft, TeamMatchResult } from "../types";
 
 const SESSION_TTL_SECONDS = 60 * 60 * 12;
 const DRAFT_TTL_SECONDS = 60 * 60;
@@ -9,6 +9,7 @@ type EventRow = {
   guild_id: string;
   guild_name: string;
   event_name: string;
+  event_format?: string;
   start_date: string;
   end_date: string;
   timezone: string;
@@ -25,8 +26,11 @@ type ParticipantRow = {
   desired_role: string;
   strongest_skills_json: string;
   can_ship_json: string;
+  previous_builds_json?: string;
+  domain_expertise?: string;
   goal_for_event: string;
   intensity_level: string;
+  ai_workflow?: string;
   preferred_work_style_json: string;
   availability_json: string;
   bad_fit_team_description: string;
@@ -39,6 +43,22 @@ type SessionRow = {
   organizer_username: string;
   manageable_guilds_json: string;
   expires_at: number;
+};
+
+type MatchingRoundRow = {
+  round_id: string;
+  event_id: string;
+  status: "published";
+  created_by_discord_user_id: string;
+  participant_count: number;
+  created_at: number;
+  published_at: number;
+};
+
+type MatchingRoundSuggestionRow = {
+  suggestions_json: string;
+  round_id: string;
+  published_at: number;
 };
 
 function nowSeconds(): number {
@@ -89,6 +109,7 @@ async function parseEvent(db: D1Database, row: EventRow): Promise<EventRecord> {
     guildId: row.guild_id,
     guildName: row.guild_name,
     eventName: row.event_name,
+    eventFormat: row.event_format === "in_person" || row.event_format === "hybrid" ? row.event_format : "online",
     startDate: row.start_date,
     endDate: row.end_date,
     timezone: row.timezone,
@@ -110,8 +131,11 @@ async function parseParticipant(db: D1Database, row: ParticipantRow): Promise<Pa
     roles_to_avoid: await participantValues(db, "participant_roles_to_avoid", "role", row.participant_id),
     strongest_skills: safeJson<string[]>(row.strongest_skills_json, []),
     can_ship: safeJson<string[]>(row.can_ship_json, []),
+    previous_builds: safeJson<string[]>(row.previous_builds_json, []),
+    domain_expertise: row.domain_expertise || "",
     goal_for_event: row.goal_for_event,
     intensity_level: row.intensity_level,
+    ai_workflow: row.ai_workflow || "ai_native_prototyper",
     preferred_work_style: safeJson(row.preferred_work_style_json, {
       speed_vs_quality: "balanced",
       decision_style: "consensus",
@@ -122,6 +146,18 @@ async function parseParticipant(db: D1Database, row: ParticipantRow): Promise<Pa
     bad_fit_team_description: row.bad_fit_team_description,
     proof_links: await participantProofLinks(db, row.participant_id),
     profile_confidence: row.profile_confidence
+  };
+}
+
+function parseMatchingRound(row: MatchingRoundRow): MatchingRound {
+  return {
+    roundId: row.round_id,
+    eventId: row.event_id,
+    status: row.status,
+    createdByDiscordUserId: row.created_by_discord_user_id,
+    participantCount: row.participant_count,
+    createdAt: row.created_at,
+    publishedAt: row.published_at
   };
 }
 
@@ -171,12 +207,13 @@ export async function createEvent(
     .prepare(
       `INSERT INTO events (
         event_id, organizer_discord_user_id, guild_id, guild_name, event_name,
-        start_date, end_date, timezone, matching_channel_id, signup_open
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        event_format, start_date, end_date, timezone, matching_channel_id, signup_open
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(guild_id) DO UPDATE SET
         organizer_discord_user_id = excluded.organizer_discord_user_id,
         guild_name = excluded.guild_name,
         event_name = excluded.event_name,
+        event_format = excluded.event_format,
         start_date = excluded.start_date,
         end_date = excluded.end_date,
         timezone = excluded.timezone,
@@ -190,6 +227,7 @@ export async function createEvent(
       input.guildId,
       input.guildName,
       input.eventName,
+      input.eventFormat,
       input.startDate,
       input.endDate,
       input.timezone,
@@ -233,6 +271,14 @@ export async function countParticipants(db: D1Database, eventId: string): Promis
   return Number(row?.count ?? 0);
 }
 
+export async function listParticipants(db: D1Database, eventId: string): Promise<Participant[]> {
+  const rows = await db
+    .prepare("SELECT * FROM participants WHERE event_id = ? AND team_status != 'full' ORDER BY name ASC, participant_id ASC")
+    .bind(eventId)
+    .all<ParticipantRow>();
+  return Promise.all(rows.results.map((row) => parseParticipant(db, row)));
+}
+
 export async function saveDraft(db: D1Database, eventId: string, discordUserId: string, draft: SignupDraft): Promise<string> {
   const draftId = draft.draft_id || randomId("draft");
   await db
@@ -269,17 +315,21 @@ export async function upsertParticipant(db: D1Database, participant: Participant
     .prepare(
       `INSERT INTO participants (
         participant_id, event_id, discord_user_id, name, team_status, desired_role,
-        strongest_skills_json, can_ship_json, goal_for_event, intensity_level,
+        strongest_skills_json, can_ship_json, previous_builds_json, domain_expertise,
+        goal_for_event, intensity_level, ai_workflow,
         preferred_work_style_json, availability_json, bad_fit_team_description, profile_confidence
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(event_id, discord_user_id) DO UPDATE SET
         name = excluded.name,
         team_status = excluded.team_status,
         desired_role = excluded.desired_role,
         strongest_skills_json = excluded.strongest_skills_json,
         can_ship_json = excluded.can_ship_json,
+        previous_builds_json = excluded.previous_builds_json,
+        domain_expertise = excluded.domain_expertise,
         goal_for_event = excluded.goal_for_event,
         intensity_level = excluded.intensity_level,
+        ai_workflow = excluded.ai_workflow,
         preferred_work_style_json = excluded.preferred_work_style_json,
         availability_json = excluded.availability_json,
         bad_fit_team_description = excluded.bad_fit_team_description,
@@ -295,8 +345,11 @@ export async function upsertParticipant(db: D1Database, participant: Participant
       participant.desired_role,
       JSON.stringify(participant.strongest_skills),
       JSON.stringify(participant.can_ship),
+      JSON.stringify(participant.previous_builds),
+      participant.domain_expertise,
       participant.goal_for_event,
       participant.intensity_level,
+      participant.ai_workflow,
       JSON.stringify(participant.preferred_work_style),
       JSON.stringify(participant.availability),
       participant.bad_fit_team_description,
@@ -344,21 +397,90 @@ export async function getParticipantByDiscordUser(
 export async function candidateParticipants(db: D1Database, eventId: string, target: Participant): Promise<Participant[]> {
   const rows = await db
     .prepare(
-      `SELECT DISTINCT p.*
+      `SELECT p.*
        FROM participants p
-       LEFT JOIN participant_tracks pt ON pt.participant_id = p.participant_id
-       LEFT JOIN participant_teammates_wanted tw ON tw.participant_id = p.participant_id
        WHERE p.event_id = ?
          AND p.participant_id != ?
          AND p.team_status != 'full'
-         AND (
-           pt.track IN (${target.track_interests.map(() => "?").join(",") || "''"})
-           OR p.desired_role IN (${target.teammates_wanted.map(() => "?").join(",") || "''"})
-           OR tw.role = ?
-         )
        ORDER BY p.name ASC, p.participant_id ASC`
     )
-    .bind(eventId, target.participant_id, ...target.track_interests, ...target.teammates_wanted, target.desired_role)
+    .bind(eventId, target.participant_id)
     .all<ParticipantRow>();
   return Promise.all(rows.results.map((row) => parseParticipant(db, row)));
+}
+
+export async function createMatchingRound(
+  db: D1Database,
+  eventId: string,
+  createdByDiscordUserId: string,
+  participantCount: number
+): Promise<MatchingRound> {
+  const roundId = randomId("round");
+  const timestamp = nowSeconds();
+  await db
+    .prepare(
+      `INSERT INTO matching_rounds (
+        round_id, event_id, status, created_by_discord_user_id, participant_count, created_at, published_at
+      ) VALUES (?, ?, 'published', ?, ?, ?, ?)`
+    )
+    .bind(roundId, eventId, createdByDiscordUserId, participantCount, timestamp, timestamp)
+    .run();
+  return {
+    roundId,
+    eventId,
+    status: "published",
+    createdByDiscordUserId,
+    participantCount,
+    createdAt: timestamp,
+    publishedAt: timestamp
+  };
+}
+
+export async function saveMatchingRoundSuggestion(
+  db: D1Database,
+  roundId: string,
+  eventId: string,
+  target: Participant,
+  suggestions: TeamMatchResult[]
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO matching_round_suggestions (
+        round_id, event_id, target_participant_id, target_discord_user_id, suggestions_json
+      ) VALUES (?, ?, ?, ?, ?)`
+    )
+    .bind(roundId, eventId, target.participant_id, target.discord_user_id, JSON.stringify(suggestions))
+    .run();
+}
+
+export async function getLatestMatchingRound(db: D1Database, eventId: string): Promise<MatchingRound | null> {
+  const row = await db
+    .prepare("SELECT * FROM matching_rounds WHERE event_id = ? ORDER BY published_at DESC, created_at DESC LIMIT 1")
+    .bind(eventId)
+    .first<MatchingRoundRow>();
+  return row ? parseMatchingRound(row) : null;
+}
+
+export async function getLatestPublishedSuggestions(
+  db: D1Database,
+  eventId: string,
+  discordUserId: string
+): Promise<{ round: MatchingRound; suggestions: TeamMatchResult[] } | null> {
+  const row = await db
+    .prepare(
+      `SELECT s.suggestions_json, r.round_id, r.published_at
+       FROM matching_round_suggestions s
+       JOIN matching_rounds r ON r.round_id = s.round_id
+       WHERE s.event_id = ?
+         AND s.target_discord_user_id = ?
+         AND r.status = 'published'
+       ORDER BY r.published_at DESC, r.created_at DESC
+       LIMIT 1`
+    )
+    .bind(eventId, discordUserId)
+    .first<MatchingRoundSuggestionRow>();
+  if (!row) return null;
+  const round = await getLatestMatchingRound(db, eventId);
+  if (!round || round.roundId !== row.round_id) return null;
+  return { round, suggestions: safeJson<TeamMatchResult[]>(row.suggestions_json, []) };
 }

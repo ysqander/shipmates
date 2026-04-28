@@ -331,6 +331,38 @@ dd {
   margin: 0;
 }
 
+.setup-list {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-list li {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.setup-list span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 800;
+}
+
+.setup-list p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
 code {
   padding: 2px 6px;
   border: 1px solid var(--line);

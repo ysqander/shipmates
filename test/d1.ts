@@ -34,6 +34,8 @@ export class TestD1Database {
   teammatesWanted: Row[] = [];
   proofLinks: Row[] = [];
   drafts: Row[] = [];
+  matchingRounds: Row[] = [];
+  matchingRoundSuggestions: Row[] = [];
 
   prepare(sql: string): Statement {
     return new Statement(this, sql);
@@ -61,16 +63,9 @@ export class TestD1Database {
     if (sql.includes("FROM participants WHERE event_id = ? AND discord_user_id = ?")) {
       return this.participants.filter((row) => row.event_id === values[0] && row.discord_user_id === values[1]);
     }
-    if (sql.includes("SELECT DISTINCT p.*")) {
-      const [eventId, participantId, ...signals] = values;
-      const desiredRole = signals.at(-1);
-      const trackSignals = new Set(signals.slice(0, -1));
-      return this.participants.filter((row) => {
-        if (row.event_id !== eventId || row.participant_id === participantId || row.team_status === "full") return false;
-        const tracks = this.participantTracks.filter((track) => track.participant_id === row.participant_id).map((track) => track.track);
-        const wanted = this.teammatesWanted.filter((role) => role.participant_id === row.participant_id).map((role) => role.role);
-        return tracks.some((track) => trackSignals.has(track)) || trackSignals.has(row.desired_role) || wanted.includes(desiredRole);
-      });
+    if (sql.includes("FROM participants p")) {
+      const [eventId, participantId] = values;
+      return this.participants.filter((row) => row.event_id === eventId && row.participant_id !== participantId && row.team_status !== "full");
     }
     if (sql.includes("FROM participant_tracks")) {
       return this.participantTracks.filter((row) => row.participant_id === values[0]).map((row) => ({ value: row.track }));
@@ -90,6 +85,24 @@ export class TestD1Database {
     }
     if (sql.includes("FROM signup_drafts")) {
       return this.drafts.filter((row) => row.event_id === values[0] && row.discord_user_id === values[1] && row.expires_at > values[2]);
+    }
+    if (sql.includes("FROM matching_round_suggestions")) {
+      const rows = this.matchingRoundSuggestions
+        .filter((row) => row.event_id === values[0] && row.target_discord_user_id === values[1])
+        .map((suggestion) => {
+          const round = this.matchingRounds.find((item) => item.round_id === suggestion.round_id);
+          return { ...suggestion, published_at: round?.published_at ?? 0 };
+        })
+        .sort((a, b) => b.published_at - a.published_at);
+      return rows.slice(0, 1);
+    }
+    if (sql.includes("FROM matching_rounds WHERE event_id")) {
+      return this.matchingRounds.filter((row) => row.event_id === values[0]).sort((a, b) => b.published_at - a.published_at).slice(0, 1);
+    }
+    if (sql.includes("FROM participants WHERE event_id = ? AND team_status")) {
+      return this.participants
+        .filter((row) => row.event_id === values[0] && row.team_status !== "full")
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
     }
     return [];
   }
@@ -112,11 +125,12 @@ export class TestD1Database {
         guild_id: values[2],
         guild_name: values[3],
         event_name: values[4],
-        start_date: values[5],
-        end_date: values[6],
-        timezone: values[7],
-        matching_channel_id: values[8],
-        signup_open: values[9]
+        event_format: values[5],
+        start_date: values[6],
+        end_date: values[7],
+        timezone: values[8],
+        matching_channel_id: values[9],
+        signup_open: values[10]
       };
       const existing = this.events.find((event) => event.guild_id === row.guild_id);
       if (existing) Object.assign(existing, row, { event_id: existing.event_id });
@@ -143,12 +157,15 @@ export class TestD1Database {
         desired_role: values[5],
         strongest_skills_json: values[6],
         can_ship_json: values[7],
-        goal_for_event: values[8],
-        intensity_level: values[9],
-        preferred_work_style_json: values[10],
-        availability_json: values[11],
-        bad_fit_team_description: values[12],
-        profile_confidence: values[13]
+        previous_builds_json: values[8],
+        domain_expertise: values[9],
+        goal_for_event: values[10],
+        intensity_level: values[11],
+        ai_workflow: values[12],
+        preferred_work_style_json: values[13],
+        availability_json: values[14],
+        bad_fit_team_description: values[15],
+        profile_confidence: values[16]
       };
       const existing = this.participants.find((participant) => participant.event_id === row.event_id && participant.discord_user_id === row.discord_user_id);
       if (existing) Object.assign(existing, row, { participant_id: existing.participant_id });
@@ -173,6 +190,26 @@ export class TestD1Database {
     }
     if (sql.startsWith("DELETE FROM signup_drafts")) {
       this.drafts = this.drafts.filter((row) => row.event_id !== values[0] || row.discord_user_id !== values[1]);
+    }
+    if (sql.includes("INSERT INTO matching_rounds")) {
+      this.matchingRounds.push({
+        round_id: values[0],
+        event_id: values[1],
+        status: "published",
+        created_by_discord_user_id: values[2],
+        participant_count: values[3],
+        created_at: values[4],
+        published_at: values[5]
+      });
+    }
+    if (sql.includes("INSERT INTO matching_round_suggestions")) {
+      this.matchingRoundSuggestions.push({
+        round_id: values[0],
+        event_id: values[1],
+        target_participant_id: values[2],
+        target_discord_user_id: values[3],
+        suggestions_json: values[4]
+      });
     }
   }
 }

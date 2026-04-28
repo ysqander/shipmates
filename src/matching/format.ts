@@ -1,11 +1,24 @@
-import type { MatchResult, Participant, ProofLink } from "../types";
+import type { MatchResult, Participant, ProofLink, TeamMatchResult } from "../types";
 
-export const ROLE_OPTIONS = ["frontend", "backend", "ai_ml", "product", "design", "pitch", "domain", "hardware", "devops", "other"];
+export const CAPABILITY_OPTIONS = [
+  "ai_product_builder",
+  "systems_api_integrator",
+  "ux_prototype_builder",
+  "data_eval_builder",
+  "domain_expert",
+  "growth_story_pitch",
+  "deployment_ops",
+  "hardware_edge"
+];
+export const ROLE_OPTIONS = CAPABILITY_OPTIONS;
 export const GOAL_OPTIONS = ["win", "learn", "network", "portfolio", "test_idea", "recruit"];
 export const INTENSITY_OPTIONS = ["relaxed", "moderate", "intense", "all_nighter_ok"];
 export const SPEED_OPTIONS = ["fast_prototype", "balanced", "careful"];
 export const DECISION_OPTIONS = ["leader", "consensus", "independent"];
 export const COMMUNICATION_OPTIONS = ["frequent_sync", "async", "minimal"];
+export const AI_WORKFLOW_OPTIONS = ["ai_native_prototyper", "ai_code_reviewer", "ai_eval_builder", "manual_critical_paths", "ai_quality_skeptic"];
+export const TIMEZONE_OPTIONS = ["UTC", "America/Los_Angeles", "America/New_York", "Europe/London", "Europe/Berlin", "Asia/Kolkata", "Asia/Singapore"];
+export const WORKING_HOURS_OPTIONS = ["morning", "afternoon", "evening", "late_night", "flexible"];
 
 export function parseList(value = ""): string[] {
   return value
@@ -16,7 +29,31 @@ export function parseList(value = ""): string[] {
 }
 
 export function parseProofLinks(value = ""): ProofLink[] {
-  return parseList(value).map((url) => ({ url, type: "other", summary: "participant supplied proof link" }));
+  return parseList(value)
+    .filter((url) => isValidHttpUrl(url))
+    .map((url) => ({ url, type: "other", summary: "participant supplied proof link" }));
+}
+
+export function parseBuildExamples(value = ""): string[] {
+  return value
+    .replace(/\n+/g, "\n")
+    .split(/\n|;/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 6);
+}
+
+export function invalidProofLinks(value = ""): string[] {
+  return parseList(value).filter((url) => !isValidHttpUrl(url));
+}
+
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 export function normalizeChoice(value: string | undefined, allowed: string[], fallback: string): string {
@@ -26,17 +63,26 @@ export function normalizeChoice(value: string | undefined, allowed: string[], fa
 
 export function profileSummary(profile: Participant): string {
   const tracks = profile.track_interests?.join(", ") || "none";
-  const skills = profile.strongest_skills?.join(", ") || "unspecified";
+  const builds = profile.previous_builds?.slice(0, 3).join("; ") || "not described";
   const teammates = profile.teammates_wanted?.join(", ") || "none";
   const hours = profile.availability?.hours_available ?? "unknown";
-  return [
+  const links = profile.proof_links?.length ?? 0;
+  const lines = [
     `**${profile.name}**`,
-    `Role: \`${profile.desired_role}\` | Goal: \`${profile.goal_for_event}\` | Intensity: \`${profile.intensity_level}\``,
+    `Capability: \`${profile.desired_role}\` | Goal: \`${profile.goal_for_event}\` | Intensity: \`${profile.intensity_level}\``,
     `Tracks: ${tracks}`,
-    `Skills: ${skills}`,
-    `Wants teammates: ${teammates}`,
+    `Past builds: ${builds}`,
+    `Domain: ${profile.domain_expertise || "none specified"} | AI workflow: \`${profile.ai_workflow || "not specified"}\``,
+    `Wants capabilities: ${teammates}`,
+    `Work example links: ${links}`,
     `Availability: ${hours} hours`
-  ].join("\n");
+  ];
+  if (profile.availability?.timezone || profile.availability?.working_hours || profile.preferred_work_style?.communication_style !== "not_collected") {
+    lines.push(
+      `Online fit: ${profile.availability?.timezone || "timezone not set"} | ${profile.availability?.working_hours || "hours not set"} | ${profile.preferred_work_style?.communication_style || "communication not set"}`
+    );
+  }
+  return lines.join("\n");
 }
 
 export function matchesSummary(name: string, matches: MatchResult[]): string {
@@ -52,4 +98,35 @@ export function matchesSummary(name: string, matches: MatchResult[]): string {
     );
   }
   return lines.join("\n");
+}
+
+function contactLabel(member: TeamMatchResult["members"][number]): string {
+  if (member.discord_user_id && /^\d{15,22}$/.test(member.discord_user_id)) {
+    return `${member.name} <@${member.discord_user_id}> (${member.capability})`;
+  }
+  return `${member.name} (${member.capability})`;
+}
+
+export function teamsSummary(name: string, teams: TeamMatchResult[]): string {
+  if (teams.length === 0) return "No balanced team suggestions yet. Ask at least two more participants to sign up with past-build examples.";
+  const lines = [`Balanced team suggestions for **${name}**:`, "_Showing the top 2 options from the latest published round._"];
+  for (const [index, team] of teams.slice(0, 2).entries()) {
+    lines.push(
+      `${index + 1}. **Team ${index + 1}** - score \`${team.match_score}\`\n` +
+        `members: ${team.members.map(contactLabel).join(", ")}\n` +
+        `why: ${team.main_reason}\n` +
+        `proof: ${team.evidence_summary}\n` +
+        `watch: ${team.risks.slice(0, 1).join("; ")}\n` +
+        `next: ${team.suggested_next_step}`
+    );
+  }
+  const summary = lines.join("\n");
+  if (summary.length <= 1600) return summary;
+  return `${lines[0]}\n${lines[1]}\n${teams
+    .slice(0, 2)
+    .map(
+      (team, index) =>
+        `${index + 1}. **Team ${index + 1}** - score \`${team.match_score}\`: ${team.members.map(contactLabel).join(", ")}`
+    )
+    .join("\n")}\nOpen the organizer dashboard or rerun the round after tightening profile names if this remains too long.`;
 }
