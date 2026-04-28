@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Shipmates Organizer{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">Discord hackathon matchmaking</p>
+    <h1>Shipmates</h1>
+    <p class="lede">Create an event, connect a server, and let participants sign up with Discord forms instead of pasted JSON.</p>
+    {% if user %}
+      <a class="button primary" href="/events/new">Create event</a>
+    {% else %}
+      <a class="button primary" href="/auth/discord">Continue with Discord</a>
+      {% if not client_id_configured %}
+        <p class="notice">Set DISCORD_CLIENT_ID before starting OAuth.</p>
+      {% endif %}
+    {% endif %}
+  </div>
+  <div class="hero-panel" aria-label="Product preview">
+    <div class="preview-row">
+      <span>Event setup</span>
+      <strong>Ready</strong>
+    </div>
+    <div class="preview-row">
+      <span>Participant signup</span>
+      <strong>Discord modal</strong>
+    </div>
+    <div class="preview-row">
+      <span>Matching</span>
+      <strong>Deterministic</strong>
+    </div>
+  </div>
+</section>
+
+{% if user and events %}
+<section class="workspace">
+  <div class="section-head">
+    <h2>Your events</h2>
+    <a class="button secondary" href="/events/new">New event</a>
+  </div>
+  <div class="event-list">
+    {% for event in events %}
+      <a class="event-row" href="/events/{{ event.event_id }}">
+        <span>
+          <strong>{{ event.event_name }}</strong>
+          <small>{{ event.guild_name }}</small>
+        </span>
+        <span class="status">{{ "Open" if event.signup_open else "Closed" }}</span>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

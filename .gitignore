@@ -1,0 +1,43 @@
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Node / Cloudflare
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.mf/
+coverage/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Local runtime data
+*.log
+*.sqlite
+*.sqlite3
+data/*.sqlite
+data/*.sqlite3
+!data/dev_matchmaking.sqlite3
+
+# Editor and IDE files
+.idea/
+.vscode/
+*.swp
+*.swo

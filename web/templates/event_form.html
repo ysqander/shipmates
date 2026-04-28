@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Create event - Shipmates{% endblock %}
+{% block content %}
+<section class="workspace narrow">
+  <div class="section-head">
+    <span>
+      <p class="eyebrow">Organizer setup</p>
+      <h1>Create event</h1>
+    </span>
+  </div>
+
+  <form class="form" method="post" action="{{ action }}">
+    <label>
+      Event name
+      <input name="event_name" required placeholder="Spring AI Hackathon">
+    </label>
+
+    <label>
+      Discord server
+      <select name="guild_id" required>
+        {% for guild in guilds %}
+          <option value="{{ guild.id }}">{{ guild.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <div class="grid-two">
+      <label>
+        Start date
+        <input type="date" name="start_date">
+      </label>
+      <label>
+        End date
+        <input type="date" name="end_date">
+      </label>
+    </div>
+
+    <div class="grid-two">
+      <label>
+        Timezone
+        <input name="timezone" value="UTC">
+      </label>
+      <label>
+        Matching channel ID
+        <input name="matching_channel_id" placeholder="Optional">
+      </label>
+    </div>
+
+    <label>
+      Tracks
+      <input name="tracks" placeholder="voice_ai, developer_tools, healthcare">
+    </label>
+
+    <label class="check">
+      <input type="checkbox" name="signup_open" checked>
+      Signup is open
+    </label>
+
+    {% if not guilds %}
+      <p class="notice">No manageable Discord servers were returned by OAuth. Use an account with Manage Server permission.</p>
+    {% endif %}
+
+    <button class="button primary" type="submit" {% if not guilds %}disabled{% endif %}>Create event</button>
+  </form>
+</section>
+{% endblock %}

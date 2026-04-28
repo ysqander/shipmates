@@ -1,0 +1,132 @@
+import type { EventRecord, OrganizerSession } from "../types";
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function page(title: string, body: string, user?: OrganizerSession | null): string {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${escapeHtml(title)}</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/">Shipmates</a>
+      ${user ? `<span class="user">${escapeHtml(user.organizerUsername)}</span>` : ""}
+    </header>
+    <main>${body}</main>
+  </body>
+</html>`;
+}
+
+export function homePage(user: OrganizerSession | null, events: EventRecord[], clientConfigured: boolean): string {
+  const eventRows = events
+    .map(
+      (event) => `<a class="event-row" href="/events/${escapeHtml(event.eventId)}">
+        <span><strong>${escapeHtml(event.eventName)}</strong><small>${escapeHtml(event.guildName)}</small></span>
+        <span class="status">${event.signupOpen ? "Open" : "Closed"}</span>
+      </a>`
+    )
+    .join("");
+  return page(
+    "Shipmates Organizer",
+    `<section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">Discord hackathon matchmaking</p>
+        <h1>Shipmates</h1>
+        <p class="lede">Create an event, connect a server, and let participants sign up with Discord forms on Cloudflare's free tier.</p>
+        ${
+          user
+            ? '<a class="button primary" href="/events/new">Create event</a>'
+            : '<a class="button primary" href="/auth/discord">Continue with Discord</a>'
+        }
+        ${clientConfigured ? "" : '<p class="notice">Set DISCORD_CLIENT_ID before starting OAuth.</p>'}
+      </div>
+      <div class="hero-panel">
+        <div class="preview-row"><span>Runtime</span><strong>Cloudflare Workers</strong></div>
+        <div class="preview-row"><span>Database</span><strong>D1</strong></div>
+        <div class="preview-row"><span>Discord</span><strong>Slash commands</strong></div>
+      </div>
+    </section>
+    ${
+      user && events.length > 0
+        ? `<section class="workspace">
+          <div class="section-head"><h2>Your events</h2><a class="button secondary" href="/events/new">New event</a></div>
+          <div class="event-list">${eventRows}</div>
+        </section>`
+        : ""
+    }`,
+    user
+  );
+}
+
+export function eventFormPage(user: OrganizerSession): string {
+  const guildOptions = user.manageableGuilds
+    .map((guild) => `<option value="${escapeHtml(guild.id)}">${escapeHtml(guild.name)}</option>`)
+    .join("");
+  return page(
+    "Create event - Shipmates",
+    `<section class="workspace narrow">
+      <div class="section-head"><span><p class="eyebrow">Organizer setup</p><h1>Create event</h1></span></div>
+      <form class="form" method="post" action="/events">
+        <label>Event name<input name="event_name" required placeholder="Spring AI Hackathon"></label>
+        <label>Discord server<select name="guild_id" required>${guildOptions}</select></label>
+        <div class="grid-two">
+          <label>Start date<input type="date" name="start_date"></label>
+          <label>End date<input type="date" name="end_date"></label>
+        </div>
+        <div class="grid-two">
+          <label>Timezone<input name="timezone" value="UTC"></label>
+          <label>Matching channel ID<input name="matching_channel_id" placeholder="Optional"></label>
+        </div>
+        <label>Tracks<input name="tracks" placeholder="voice_ai, developer_tools, healthcare"></label>
+        <label class="check"><input type="checkbox" name="signup_open" checked> Signup is open</label>
+        ${
+          user.manageableGuilds.length === 0
+            ? '<p class="notice">No manageable Discord servers were returned by OAuth. Use an account with Manage Server permission.</p>'
+            : ""
+        }
+        <button class="button primary" type="submit" ${user.manageableGuilds.length === 0 ? "disabled" : ""}>Create event</button>
+      </form>
+    </section>`,
+    user
+  );
+}
+
+export function dashboardPage(user: OrganizerSession, event: EventRecord, participantCount: number, inviteUrl: string): string {
+  return page(
+    `${event.eventName} - Shipmates`,
+    `<section class="workspace">
+      <div class="section-head">
+        <span><p class="eyebrow">${escapeHtml(event.guildName)}</p><h1>${escapeHtml(event.eventName)}</h1></span>
+        <a class="button primary" href="${escapeHtml(inviteUrl)}">Install Discord app</a>
+      </div>
+      <div class="metrics">
+        <div><small>Signup</small><strong>${event.signupOpen ? "Open" : "Closed"}</strong></div>
+        <div><small>Participants</small><strong>${participantCount}</strong></div>
+        <div><small>Discord model</small><strong>Interactions</strong></div>
+      </div>
+      <div class="details">
+        <h2>Event configuration</h2>
+        <dl>
+          <dt>Dates</dt><dd>${escapeHtml(event.startDate || "Not set")} - ${escapeHtml(event.endDate || "Not set")}</dd>
+          <dt>Timezone</dt><dd>${escapeHtml(event.timezone)}</dd>
+          <dt>Tracks</dt><dd>${escapeHtml(event.tracks.join(", ") || "No tracks configured")}</dd>
+        </dl>
+      </div>
+      <div class="details">
+        <h2>Discord checks</h2>
+        <p>Set the Discord Interactions Endpoint URL to <code>/discord/interactions</code>, then run <code>/event_status</code> in the server.</p>
+      </div>
+    </section>`,
+    user
+  );
+}

@@ -1,0 +1,10 @@
+name = "shipmates"
+main = "src/index.ts"
+compatibility_date = "2025-01-09"
+assets = { directory = "src/static", binding = "ASSETS" }
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shipmates"
+database_id = "replace-with-cloudflare-d1-database-id"
+preview_database_id = "shipmates-preview"

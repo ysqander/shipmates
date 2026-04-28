@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}{{ event.event_name }} - Shipmates{% endblock %}
+{% block content %}
+<section class="workspace">
+  <div class="section-head">
+    <span>
+      <p class="eyebrow">{{ event.guild_name }}</p>
+      <h1>{{ event.event_name }}</h1>
+    </span>
+    <a class="button primary" href="{{ invite_url }}">Invite bot</a>
+  </div>
+
+  <div class="metrics">
+    <div>
+      <small>Signup</small>
+      <strong>{{ "Open" if event.signup_open else "Closed" }}</strong>
+    </div>
+    <div>
+      <small>Participants</small>
+      <strong>{{ participant_count }}</strong>
+    </div>
+    <div>
+      <small>Matching channel</small>
+      <strong>{{ event.matching_channel_id or "Not set" }}</strong>
+    </div>
+  </div>
+
+  <div class="details">
+    <h2>Event configuration</h2>
+    <dl>
+      <dt>Dates</dt>
+      <dd>{{ event.start_date or "Not set" }} - {{ event.end_date or "Not set" }}</dd>
+      <dt>Timezone</dt>
+      <dd>{{ event.timezone }}</dd>
+      <dt>Tracks</dt>
+      <dd>{{ event.tracks | join(", ") if event.tracks else "No tracks configured" }}</dd>
+    </dl>
+  </div>
+
+  <div class="details">
+    <h2>Discord checks</h2>
+    <p>After inviting the bot, run <code>/event_status</code> in the server to verify that the bot sees this event.</p>
+  </div>
+</section>
+{% endblock %}
