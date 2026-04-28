@@ -42,7 +42,7 @@ export function homePage(user: OrganizerSession | null, events: EventRecord[], c
       <div class="hero-copy">
         <p class="eyebrow">Discord hackathon matchmaking</p>
         <h1>Shipmates</h1>
-        <p class="lede">Create an event, connect a server, and let participants sign up with Discord forms on Cloudflare's free tier.</p>
+        <p class="lede">Create an event, connect a server, and help participants find teammates without asking them to paste messy profile forms into chat.</p>
         ${
           user
             ? '<a class="button primary" href="/events/new">Create event</a>'
@@ -50,10 +50,48 @@ export function homePage(user: OrganizerSession | null, events: EventRecord[], c
         }
         ${clientConfigured ? "" : '<p class="notice">Set DISCORD_CLIENT_ID before starting OAuth.</p>'}
       </div>
-      <div class="hero-panel">
-        <div class="preview-row"><span>Runtime</span><strong>Cloudflare Workers</strong></div>
-        <div class="preview-row"><span>Database</span><strong>D1</strong></div>
-        <div class="preview-row"><span>Discord</span><strong>Slash commands</strong></div>
+      <div class="hero-panel organizer-guide">
+        <div class="guide-item">
+          <span>1</span>
+          <strong>Set up the event</strong>
+          <p>Choose the Discord server, tracks, dates, and whether participant signup is open.</p>
+        </div>
+        <div class="guide-item">
+          <span>2</span>
+          <strong>Participants sign up in Discord</strong>
+          <p>They use guided slash-command forms for skills, goals, availability, and teammate needs.</p>
+        </div>
+        <div class="guide-item">
+          <span>3</span>
+          <strong>Matches stay explainable</strong>
+          <p>Recommendations show role fit, what each person adds, risks, and a concrete next step.</p>
+        </div>
+      </div>
+    </section>
+    <section class="workspace faq">
+      <div class="section-head">
+        <span>
+          <p class="eyebrow">Organizer notes</p>
+          <h2>What Shipmates handles</h2>
+        </span>
+      </div>
+      <div class="faq-grid">
+        <div class="faq-item">
+          <h3>Does this replace team formation?</h3>
+          <p>No. It gives participants a practical shortlist so they can start better conversations faster.</p>
+        </div>
+        <div class="faq-item">
+          <h3>What do participants see?</h3>
+          <p>Private profile and match results inside Discord. Public ranking is intentionally avoided.</p>
+        </div>
+        <div class="faq-item">
+          <h3>How are matches decided?</h3>
+          <p>Shipmates favors complementary roles, shared event goals, compatible availability, and track overlap.</p>
+        </div>
+        <div class="faq-item">
+          <h3>What should organizers configure?</h3>
+          <p>Start with event name, server, dates, timezone, tracks, and signup status. The rest can stay simple.</p>
+        </div>
       </div>
     </section>
     ${
