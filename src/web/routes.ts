@@ -4,7 +4,7 @@ import { normalizeChannelName, parseList } from "../matching/format";
 import type { Env, OrganizerSession } from "../types";
 import { clearStateCookie, parseCookies, secureCookiesForUrl, sessionCookie, stateCookie } from "./cookies";
 import { csrfToken, verifyCsrfToken } from "./csrf";
-import { dashboardPage, eventFormPage, homePage } from "./html";
+import { aboutPage, dashboardPage, eventFormPage, homePage } from "./html";
 import { discordInstallUrl, discordJson, exchangeCode, manageableGuilds, type DiscordGuild, type DiscordUser } from "./oauth";
 
 type HonoEnv = { Bindings: Env; Variables: { session: OrganizerSession | null } };
@@ -64,6 +64,8 @@ export function webRoutes(): Hono<HonoEnv> {
     const events = session ? await getEventsForOrganizer(c.env.DB, session.organizerDiscordUserId) : [];
     return html(homePage(session, events, Boolean(c.env.DISCORD_CLIENT_ID)));
   });
+
+  app.get("/about", (c) => html(aboutPage(c.get("session"))));
 
   app.get("/auth/discord", (c) => {
     if (!c.env.DISCORD_CLIENT_ID) return c.text("DISCORD_CLIENT_ID is not configured", 500);

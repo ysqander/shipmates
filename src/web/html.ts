@@ -20,11 +20,54 @@ export function page(title: string, body: string, user?: OrganizerSession | null
   <body>
     <header class="topbar">
       <a class="brand" href="/">Shipmates</a>
-      ${user ? `<span class="user">${escapeHtml(user.organizerUsername)}</span>` : ""}
+      <nav class="nav-links">
+        <a href="/about">About</a>
+        ${user ? `<span class="user">${escapeHtml(user.organizerUsername)}</span>` : ""}
+      </nav>
     </header>
     <main>${body}</main>
   </body>
 </html>`;
+}
+
+export function aboutPage(user?: OrganizerSession | null): string {
+  return page(
+    "About Shipmates",
+    `<section class="about-hero">
+      <div class="about-copy">
+        <p class="eyebrow">Why Shipmates exists</p>
+        <h1>Finding a team should not be the hardest part of a hackathon.</h1>
+        <p class="lede">Hackathons move fast. Track details can land on the day, people arrive with different goals, and the window for finding the right teammates can be short. Shipmates is a small tool for making that first team-forming step feel calmer, clearer, and more useful.</p>
+      </div>
+    </section>
+    <section class="workspace about-story">
+      <div class="about-grid">
+        <div>
+          <p class="eyebrow">The idea</p>
+          <h2>More signal before the first conversation</h2>
+        </div>
+        <div class="story-copy">
+          <p>I built Shipmates after spending a weekend around a large Berlin hackathon and seeing how daunting team formation can be when everyone is trying to understand tracks, ideas, skills, and availability at the same time.</p>
+          <p>The product is intentionally simple: participants answer guided Discord questions, organizers publish matching rounds at the right moments, and matches explain why a group might work. It is not meant to replace human judgment. It is meant to give people a better starting point.</p>
+        </div>
+      </div>
+      <div class="about-grid">
+        <div>
+          <p class="eyebrow">Who built it</p>
+          <h2>Built by Alex Adamov</h2>
+        </div>
+        <div class="story-copy">
+          <p>I am Alex Adamov, building as <a href="https://github.com/ysqander">ysqander</a> on GitHub. I work on AI-native tools and practical workflows, with public projects around coding agents, research assistants, interview coaching, and interactive technical demos.</p>
+          <p>I also lead <a href="https://verthandi-ai.com">Verthandi AI</a>, where I build source-backed, reviewable AI workflows for M&amp;A, advisory, and investment teams. Before that, I spent twelve years inside private equity, strategy consulting, and corporate transformation.</p>
+        </div>
+      </div>
+      <div class="about-actions">
+        <a class="button primary" href="/">Set up Shipmates</a>
+        <a class="button secondary" href="https://github.com/ysqander/shipmates">View the code</a>
+      </div>
+    </section>`,
+    user
+  );
 }
 
 export function homePage(user: OrganizerSession | null, events: EventRecord[], clientConfigured: boolean): string {
