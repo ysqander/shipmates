@@ -105,28 +105,6 @@ The hosted database has been reset for a clean public test.
 - Optional AI-assisted profile summarization while keeping deterministic matching rules visible.
 - Custom event questions for specialized hackathons.
 
-## Image Prompts
-
-Use these with a current image generation model if you want richer bitmap artwork for the landing page, social preview, or README.
-
-Hero image:
-
-```text
-A warm editorial illustration for an open source Discord hackathon matchmaking app called Shipmates. A lively table of diverse hackers with laptops, sticky notes, and Discord-style chat bubbles connecting into balanced teams. Friendly, smart, slightly playful, modern product illustration, soft natural light, cream background with accents of forest green, coral, golden yellow, and sky blue. No readable text, no logos, no UI screenshots, no photoreal faces, 16:10 aspect ratio.
-```
-
-Social preview:
-
-```text
-An inviting social card for Shipmates, a Discord-first hackathon team matching tool. Show abstract participants as colorful circles and small project artifacts being connected into teams of 3-5, with a subtle nautical teamwork feeling but no boats or mascots. Clean open source product aesthetic, high contrast, cream background, forest green primary color, coral and yellow accents, no text, 1200x630.
-```
-
-README spot image:
-
-```text
-A compact friendly illustration of a hackathon organizer opening a matchmaking channel in Discord while participants complete short signup forms. Clear sense of flow: setup, signup, matching round, private recommendations. Modern flat editorial style, rounded shapes, warm color palette, no legible text, transparent or light background, 4:3 aspect ratio.
-```
-
 ## For Maintainers
 
 Shipmates runs as a TypeScript Cloudflare app:
