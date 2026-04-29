@@ -1,10 +1,13 @@
 name = "shipmates"
 main = "src/index.ts"
-compatibility_date = "2025-01-09"
+compatibility_date = "2026-04-29"
 assets = { directory = "src/static", binding = "ASSETS" }
+
+[observability]
+enabled = true
+head_sampling_rate = 1
 
 [[d1_databases]]
 binding = "DB"
 database_name = "shipmates"
-database_id = "replace-with-cloudflare-d1-database-id"
-preview_database_id = "shipmates-preview"
+database_id = "c06ef975-5047-44b7-8d2a-ce2231b2279b"

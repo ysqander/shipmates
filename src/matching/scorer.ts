@@ -69,20 +69,44 @@ function aiWorkflowCompatibility(a: string, b: string): number {
   return 0.78;
 }
 
-function availabilityOverlap(a: Participant["availability"], b: Participant["availability"]): number {
-  const leftHours = Number(a?.hours_available);
-  const rightHours = Number(b?.hours_available);
-  if (Number.isFinite(leftHours) && Number.isFinite(rightHours) && Math.max(leftHours, rightHours) > 0) {
-    return Math.max(0, Math.min(1, Math.min(leftHours, rightHours) / Math.max(leftHours, rightHours)));
-  }
-  return Boolean(a?.full_event) === Boolean(b?.full_event) ? 1 : 0.45;
+function collaborationOverlap(a: Participant["availability"], b: Participant["availability"]): number {
+  const leftTimezone = normalized(a?.timezone);
+  const rightTimezone = normalized(b?.timezone);
+  const timezoneScore = !leftTimezone || !rightTimezone ? 0.65 : leftTimezone === rightTimezone ? 1 : 0.45;
+  const leftHours = normalized(a?.working_hours);
+  const rightHours = normalized(b?.working_hours);
+  const hoursScore = !leftHours || !rightHours ? 0.65 : leftHours === "flexible" || rightHours === "flexible" ? 0.85 : leftHours === rightHours ? 1 : 0.45;
+  return (timezoneScore + hoursScore) / 2;
 }
 
 function trackOverlap(aTracks: Set<string>, bTracks: Set<string>): number {
-  if (aTracks.size === 0 || bTracks.size === 0) return 0.15;
+  if (aTracks.size === 0 || bTracks.size === 0) return 0.45;
   const intersection = [...aTracks].filter((track) => bTracks.has(track)).length;
   const union = new Set([...aTracks, ...bTracks]).size;
   return union > 0 ? intersection / union : 0;
+}
+
+function hasSpecifiedTracks(profile: Participant): boolean {
+  return safeSet(profile.track_interests).size > 0;
+}
+
+function hasSharedTrack(a: Participant, b: Participant): boolean {
+  return trackOverlap(safeSet(a.track_interests), safeSet(b.track_interests)) > 0;
+}
+
+function teamTrackFit(target: Participant, members: Participant[]): [number, string | null] {
+  const targetTracks = safeSet(target.track_interests);
+  const membersWithTracks = members.filter(hasSpecifiedTracks);
+  if (targetTracks.size === 0 || membersWithTracks.length <= 1) return [0.55, null];
+
+  const teammates = members.filter((member) => member.participant_id !== target.participant_id);
+  const teammatesWithSharedTargetTrack = teammates.filter((member) => hasSharedTrack(target, member)).length;
+  const targetCoverage = teammates.length ? teammatesWithSharedTargetTrack / teammates.length : 0;
+  const allMemberTrackOverlap = membersWithTracks.filter((member) => [...safeSet(member.track_interests)].some((track) => targetTracks.has(track))).length / membersWithTracks.length;
+  const score = 0.7 * targetCoverage + 0.3 * allMemberTrackOverlap;
+
+  if (score < 0.5) return [score, "Team is weak on shared track interest with you."];
+  return [score, null];
 }
 
 function participantEvidence(profile: Participant): number {
@@ -134,17 +158,17 @@ function riskPenalties(a: Participant, b: Participant): [number, string[]] {
     penalties += 0.05;
     risks.push("Same primary capability and limited prior-build evidence.");
   }
-  if (availabilityOverlap(a.availability, b.availability) < 0.45) {
+  if (collaborationOverlap(a.availability, b.availability) < 0.45) {
     penalties += 0.12;
-    risks.push("Major availability mismatch.");
+    risks.push("Major online collaboration mismatch.");
   }
   if (intensityCompatibility(a.intensity_level, b.intensity_level) < 0.45) {
     penalties += 0.12;
     risks.push("Major intensity mismatch.");
   }
-  if (trackOverlap(safeSet(a.track_interests), safeSet(b.track_interests)) === 0) {
-    penalties += 0.05;
-    risks.push("No shared track interest.");
+  if (hasSpecifiedTracks(a) && hasSpecifiedTracks(b) && !hasSharedTrack(a, b)) {
+    penalties += 0.18;
+    risks.push("No shared track interest despite both profiles choosing tracks.");
   }
   if (participantEvidence(a) < 0.3 || participantEvidence(b) < 0.3) {
     penalties += 0.06;
@@ -158,16 +182,16 @@ export function scorePair(a: Participant, b: Participant): MatchResult {
   const evidenceScore = evidenceConfidence(a, b);
   const goalScore = goalAlignment(a.goal_for_event, b.goal_for_event);
   const styleScore = (intensityCompatibility(a.intensity_level, b.intensity_level) + aiWorkflowCompatibility(a.ai_workflow, b.ai_workflow)) / 2;
-  const availabilityScore = availabilityOverlap(a.availability, b.availability);
+  const collaborationScore = collaborationOverlap(a.availability, b.availability);
   const trackScore = trackOverlap(safeSet(a.track_interests), safeSet(b.track_interests));
 
   const weighted =
-    0.3 * evidenceScore +
-    0.25 * capabilityScore +
-    0.15 * goalScore +
+    0.28 * evidenceScore +
+    0.22 * capabilityScore +
+    0.2 * trackScore +
+    0.13 * goalScore +
     0.1 * styleScore +
-    0.1 * availabilityScore +
-    0.1 * trackScore;
+    0.07 * collaborationScore;
   const [penalties, risks] = riskPenalties(a, b);
   const finalScore = Math.trunc(Math.max(0, Math.min(100, (weighted - penalties) * 100)));
 
@@ -198,19 +222,23 @@ function teamScore(target: Participant, candidates: Participant[]): TeamMatchRes
   const members = [target, ...candidates];
   const pairScores = candidates.map((candidate) => scorePair(target, candidate));
   const capabilities = new Set(members.map((member) => normalized(member.desired_role)).filter(Boolean));
-  const tracks = new Set(members.flatMap((member) => member.track_interests || []).map(normalized).filter(Boolean));
   const wantedCapabilities = members.flatMap((member) => member.teammates_wanted || []).map(normalized);
   const satisfiedWants = wantedCapabilities.filter((wanted) => capabilities.has(wanted)).length;
+  const [trackFitScore, trackRisk] = teamTrackFit(target, members);
   const evidenceScore = average(members.map(participantEvidence));
   const capabilityCoverage = clamp01(capabilities.size / TEAM_TARGET_SIZE);
   const wantedCoverage = clamp01(satisfiedWants / Math.max(1, wantedCapabilities.length));
   const goalScore = average(candidates.map((candidate) => goalAlignment(target.goal_for_event, candidate.goal_for_event)));
-  const availabilityScore = average(candidates.map((candidate) => availabilityOverlap(target.availability, candidate.availability)));
+  const collaborationScore = average(candidates.map((candidate) => collaborationOverlap(target.availability, candidate.availability)));
   const styleScore = average(candidates.map((candidate) => aiWorkflowCompatibility(target.ai_workflow, candidate.ai_workflow)));
-  const trackScore = clamp01(tracks.size / Math.max(1, members.length));
   const pairAverage = average(pairScores.map((score) => score.match_score / 100));
 
-  const riskSet = new Set(pairScores.flatMap((score) => score.risks).filter((risk) => !risk.startsWith("No severe")));
+  const riskSet = new Set(
+    pairScores
+      .flatMap((score) => score.risks)
+      .filter((risk) => !risk.startsWith("No severe") && !risk.startsWith("No shared track interest"))
+  );
+  if (trackRisk) riskSet.add(trackRisk);
   if (!capabilities.has("growth_story_pitch")) riskSet.add("No clear story/pitch owner yet.");
   if (!capabilities.has("data_eval_builder") && members.some((member) => member.ai_workflow === "ai_native_prototyper")) {
     riskSet.add("AI-heavy team lacks an explicit eval/debugging owner.");
@@ -218,14 +246,14 @@ function teamScore(target: Participant, candidates: Participant[]): TeamMatchRes
   if (evidenceScore < 0.45) riskSet.add("Team has limited concrete past-build evidence.");
 
   const weighted =
-    0.3 * evidenceScore +
-    0.22 * capabilityCoverage +
-    0.14 * wantedCoverage +
-    0.12 * pairAverage +
-    0.08 * goalScore +
-    0.06 * availabilityScore +
-    0.05 * styleScore +
-    0.03 * trackScore;
+    0.27 * evidenceScore +
+    0.21 * capabilityCoverage +
+    0.17 * trackFitScore +
+    0.13 * wantedCoverage +
+    0.1 * pairAverage +
+    0.06 * goalScore +
+    0.04 * styleScore +
+    0.02 * collaborationScore;
 
   return {
     members: members.map((member) => ({
@@ -254,15 +282,21 @@ export function topMatches(target: Participant, participants: Participant[], lim
 export function topTeamSuggestions(target: Participant, participants: Participant[], limit = 3): TeamMatchResult[] {
   const candidates = participants
     .filter((candidate) => candidate.participant_id !== target.participant_id && candidate.team_status !== "full")
-    .map((candidate) => ({ candidate, pairScore: scorePair(target, candidate).match_score }))
-    .sort((a, b) => b.pairScore - a.pairScore || a.candidate.name.localeCompare(b.candidate.name))
+    .map((candidate) => ({
+      candidate,
+      pairScore: scorePair(target, candidate).match_score,
+      sharedTrack: hasSharedTrack(target, candidate) ? 1 : 0
+    }))
+    .sort((a, b) => b.sharedTrack - a.sharedTrack || b.pairScore - a.pairScore || a.candidate.name.localeCompare(b.candidate.name))
     .slice(0, 12)
     .map((entry) => entry.candidate);
 
   if (candidates.length < 2) return [];
   const teamCombos = [2, 3, 4].flatMap((size) => combinations(candidates, size));
-  return teamCombos
-    .map((combo) => teamScore(target, combo))
+  const scoredTeams = teamCombos.map((combo) => teamScore(target, combo));
+  const trackAlignedTeams = scoredTeams.filter((team) => !team.risks.includes("Team is weak on shared track interest with you."));
+  const eligibleTeams = trackAlignedTeams.length > 0 ? trackAlignedTeams : scoredTeams;
+  return eligibleTeams
     .sort((a, b) => b.match_score - a.match_score || a.members.map((member) => member.name).join("|").localeCompare(b.members.map((member) => member.name).join("|")))
     .slice(0, limit);
 }

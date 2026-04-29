@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import { countParticipants, createEvent, createSession, getEvent, getEventsForOrganizer, getSession, updateEventSetup } from "../db/repository";
 import { normalizeChannelName, parseList } from "../matching/format";
 import type { Env, OrganizerSession } from "../types";
-import { clearStateCookie, parseCookies, sessionCookie, stateCookie } from "./cookies";
+import { clearStateCookie, parseCookies, secureCookiesForUrl, sessionCookie, stateCookie } from "./cookies";
+import { csrfToken, verifyCsrfToken } from "./csrf";
 import { dashboardPage, eventFormPage, homePage } from "./html";
 import { discordInstallUrl, discordJson, exchangeCode, manageableGuilds, type DiscordGuild, type DiscordUser } from "./oauth";
 
@@ -11,8 +12,18 @@ type HonoEnv = { Bindings: Env; Variables: { session: OrganizerSession | null } 
 function html(body: string, status = 200, headers: HeadersInit = {}): Response {
   return new Response(body, {
     status,
-    headers: { "Content-Type": "text/html; charset=utf-8", ...headers }
+    headers: { ...securityHeaders(), "Content-Type": "text/html; charset=utf-8", ...headers }
   });
+}
+
+function securityHeaders(): HeadersInit {
+  return {
+    "Content-Security-Policy":
+      "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'none'; style-src 'self'; img-src 'self' data:",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff"
+  };
 }
 
 function redirect(location: string, headers: HeadersInit = {}): Response {
@@ -24,6 +35,20 @@ function redirect(location: string, headers: HeadersInit = {}): Response {
 async function currentSession(env: Env, cookieHeader: string | null): Promise<OrganizerSession | null> {
   const sessionId = parseCookies(cookieHeader).shipmates_session;
   return getSession(env.DB, sessionId);
+}
+
+function formText(form: FormData, key: string, fallback = "", maxLength = 200): string {
+  return String(form.get(key) || fallback).trim().slice(0, maxLength);
+}
+
+function formList(form: FormData, key: string): string[] {
+  return parseList(String(form.get(key) || ""))
+    .map((value) => value.slice(0, 50))
+    .slice(0, 20);
+}
+
+async function validCsrf(env: Env, session: OrganizerSession, form: FormData): Promise<boolean> {
+  return verifyCsrfToken(env.COOKIE_SECRET, session.sessionId, String(form.get("csrf_token") || ""));
 }
 
 export function webRoutes(): Hono<HonoEnv> {
@@ -50,7 +75,9 @@ export function webRoutes(): Hono<HonoEnv> {
       scope: "identify guilds",
       state
     });
-    return redirect(`https://discord.com/oauth2/authorize?${params.toString()}`, { "Set-Cookie": stateCookie(state) });
+    return redirect(`https://discord.com/oauth2/authorize?${params.toString()}`, {
+      "Set-Cookie": stateCookie(state, secureCookiesForUrl(c.req.url))
+    });
   });
 
   app.get("/auth/discord/callback", async (c) => {
@@ -67,37 +94,39 @@ export function webRoutes(): Hono<HonoEnv> {
       manageableGuilds: guilds
     });
     const response = redirect("/events/new");
-    response.headers.append("Set-Cookie", sessionCookie(sessionId));
-    response.headers.append("Set-Cookie", clearStateCookie());
+    const secure = secureCookiesForUrl(c.req.url);
+    response.headers.append("Set-Cookie", sessionCookie(sessionId, secure));
+    response.headers.append("Set-Cookie", clearStateCookie(secure));
     return response;
   });
 
-  app.get("/events/new", (c) => {
+  app.get("/events/new", async (c) => {
     const session = c.get("session");
     if (!session) return redirect("/");
-    return html(eventFormPage(session));
+    return html(eventFormPage(session, await csrfToken(c.env.COOKIE_SECRET, session.sessionId)));
   });
 
   app.post("/events", async (c) => {
     const session = c.get("session");
     if (!session) return redirect("/");
     const form = await c.req.formData();
-    const guildId = String(form.get("guild_id") || "");
+    if (!(await validCsrf(c.env, session, form))) return c.text("Invalid CSRF token", 403);
+    const guildId = formText(form, "guild_id", "", 32);
     const guild = session.manageableGuilds.find((item) => item.id === guildId);
     if (!guild) return c.text("Choose a Discord server you can manage", 400);
     const eventId = await createEvent(c.env.DB, {
       organizerDiscordUserId: session.organizerDiscordUserId,
       guildId: guild.id,
       guildName: guild.name,
-      eventName: String(form.get("event_name") || "").trim(),
-      eventFormat: normalizeEventFormat(String(form.get("event_format") || "online")),
-      startDate: String(form.get("start_date") || ""),
-      endDate: String(form.get("end_date") || ""),
-      timezone: String(form.get("timezone") || "UTC").trim() || "UTC",
-      matchingChannelId: String(form.get("matching_channel_id") || "").trim(),
-      matchingChannelName: normalizeChannelName(String(form.get("matching_channel_name") || "matchmaking")),
+      eventName: formText(form, "event_name", "", 120),
+      eventFormat: normalizeEventFormat(formText(form, "event_format", "online", 20)),
+      startDate: formText(form, "start_date", "", 20),
+      endDate: formText(form, "end_date", "", 20),
+      timezone: formText(form, "timezone", "UTC", 80) || "UTC",
+      matchingChannelId: formText(form, "matching_channel_id", "", 32),
+      matchingChannelName: normalizeChannelName(formText(form, "matching_channel_name", "matchmaking", 80)),
       signupOpen: form.get("signup_open") === "on",
-      tracks: parseList(String(form.get("tracks") || ""))
+      tracks: formList(form, "tracks")
     });
     return redirect(`/events/${eventId}`);
   });
@@ -108,11 +137,12 @@ export function webRoutes(): Hono<HonoEnv> {
     const event = await getEvent(c.env.DB, c.req.param("eventId"));
     if (!event || event.organizerDiscordUserId !== session.organizerDiscordUserId) return c.text("Event not found", 404);
     const form = await c.req.formData();
+    if (!(await validCsrf(c.env, session, form))) return c.text("Invalid CSRF token", 403);
     await updateEventSetup(c.env.DB, event.eventId, {
-      matchingChannelName: normalizeChannelName(String(form.get("matching_channel_name") || event.matchingChannelName)),
-      matchingChannelId: String(form.get("matching_channel_id") || "").trim(),
+      matchingChannelName: normalizeChannelName(formText(form, "matching_channel_name", event.matchingChannelName, 80)),
+      matchingChannelId: formText(form, "matching_channel_id", "", 32),
       signupOpen: form.get("signup_open") === "on",
-      tracks: parseList(String(form.get("tracks") || ""))
+      tracks: formList(form, "tracks")
     });
     return redirect(`/events/${event.eventId}`);
   });
@@ -123,7 +153,7 @@ export function webRoutes(): Hono<HonoEnv> {
     const event = await getEvent(c.env.DB, c.req.param("eventId"));
     if (!event || event.organizerDiscordUserId !== session.organizerDiscordUserId) return c.text("Event not found", 404);
     const count = await countParticipants(c.env.DB, event.eventId);
-    return html(dashboardPage(session, event, count, discordInstallUrl(c.env, event.guildId)));
+    return html(dashboardPage(session, event, count, discordInstallUrl(c.env, event.guildId), await csrfToken(c.env.COOKIE_SECRET, session.sessionId)));
   });
 
   return app;

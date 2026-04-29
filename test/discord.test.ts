@@ -53,13 +53,14 @@ describe("Discord interactions", () => {
   it("verifies Ed25519 request signatures", () => {
     const keypair = nacl.sign.keyPair();
     const body = JSON.stringify({ type: 1 });
-    const timestamp = "123";
+    const timestamp = String(Math.floor(Date.now() / 1000));
     const message = new TextEncoder().encode(`${timestamp}${body}`);
     const signature = Buffer.from(nacl.sign.detached(message, keypair.secretKey)).toString("hex");
     const publicKey = Buffer.from(keypair.publicKey).toString("hex");
 
     expect(verifyDiscordRequest(body, signature, timestamp, publicKey)).toBe(true);
-    expect(verifyDiscordRequest(body, signature, "124", publicKey)).toBe(false);
+    expect(verifyDiscordRequest(body, signature, String(Number(timestamp) + 1), publicKey)).toBe(false);
+    expect(verifyDiscordRequest(body, signature, timestamp, publicKey, Number(timestamp) + 600)).toBe(false);
   });
 
   it("responds to Discord ping without database access", async () => {
@@ -145,7 +146,7 @@ describe("Discord interactions", () => {
     });
 
     expect((onlineResponse as any).data.content).toContain("online collaboration");
-    expect(JSON.stringify((onlineResponse as any).data.components)).toContain("signup_to_details_modal");
+    expect(JSON.stringify((onlineResponse as any).data.components)).toContain("signup_to_review");
 
     await createEvent(bindings.DB, {
       organizerDiscordUserId: "org",
@@ -168,11 +169,11 @@ describe("Discord interactions", () => {
       data: { custom_id: "signup_to_details" }
     });
 
-    expect((inPersonResponse as any).type).toBe(9);
-    expect((inPersonResponse as any).data.custom_id).toBe("signup_details");
+    expect((inPersonResponse as any).data.content).toContain("Review your profile");
+    expect(JSON.stringify((inPersonResponse as any).data.components)).toContain("signup_confirm");
   });
 
-  it("rejects invalid availability and work example links", async () => {
+  it("rejects invalid work example links", async () => {
     const bindings = env();
     await createEvent(bindings.DB, {
       organizerDiscordUserId: "org",
@@ -205,18 +206,6 @@ describe("Discord interactions", () => {
     });
     expect((badLink as any).data.content).toContain("valid http or https URLs");
 
-    const badHours = await handleDiscordInteraction(bindings as never, {
-      type: 5,
-      guild_id: "guild-1",
-      member: { user: { id: "user-1" } },
-      data: {
-        custom_id: "signup_details",
-        components: [
-          { components: [{ custom_id: "hours_available", value: "0" }] }
-        ]
-      }
-    });
-    expect((badHours as any).data.content).toContain("between 1 and 96");
   });
 
   it("binds and enforces the dedicated matchmaking channel", async () => {
@@ -469,5 +458,41 @@ describe("Discord interactions", () => {
       data: { name: "matching_round", options: [{ name: "status", type: 1 }] }
     });
     expect((status as any).data.content).toContain("Latest matching round");
+  });
+
+  it("restricts matching round commands to organizers and server managers", async () => {
+    const bindings = env();
+    const eventId = await createEvent(bindings.DB, {
+      organizerDiscordUserId: "org",
+      guildId: "guild-1",
+      guildName: "Guild",
+      eventName: "Event",
+      eventFormat: "online",
+      startDate: "",
+      endDate: "",
+      timezone: "UTC",
+      matchingChannelId: "",
+      signupOpen: true,
+      tracks: ["ai"]
+    });
+    await upsertParticipant(bindings.DB, participant(eventId, "p1", "100000000000000001", "Avery", "ai_product_builder"));
+    await upsertParticipant(bindings.DB, participant(eventId, "p2", "100000000000000002", "Maya", "systems_api_integrator"));
+    await upsertParticipant(bindings.DB, participant(eventId, "p3", "100000000000000003", "Noah", "growth_story_pitch"));
+
+    const participantAttempt = await handleDiscordInteraction(bindings as never, {
+      type: 2,
+      guild_id: "guild-1",
+      member: { user: { id: "100000000000000001" }, permissions: "0" },
+      data: { name: "matching_round", options: [{ name: "publish", type: 1 }] }
+    });
+    expect((participantAttempt as any).data.content).toContain("Only the event organizer");
+
+    const managerAttempt = await handleDiscordInteraction(bindings as never, {
+      type: 2,
+      guild_id: "guild-1",
+      member: { user: { id: "manager" }, permissions: "32" },
+      data: { name: "matching_round", options: [{ name: "publish", type: 1 }] }
+    });
+    expect((managerAttempt as any).data.content).toContain("Published matching round");
   });
 });

@@ -40,17 +40,27 @@ export function homePage(user: OrganizerSession | null, events: EventRecord[], c
     "Shipmates Organizer",
     `<section class="hero">
       <div class="hero-copy">
-        <p class="eyebrow">Discord hackathon matchmaking</p>
+        <p class="eyebrow">Discord team formation</p>
         <h1>Shipmates</h1>
-        <p class="lede">Create an event, connect a server, and help participants find teammates without asking them to paste messy profile forms into chat.</p>
+        <p class="lede">A calmer way for hackathon participants to find people they can actually build with.</p>
         ${
           user
             ? '<a class="button primary" href="/events/new">Create event</a>'
             : '<a class="button primary" href="/auth/discord">Continue with Discord</a>'
         }
+        <p class="hero-note">Runs inside your Discord server. Matching results stay private until participants ask for them.</p>
         ${clientConfigured ? "" : '<p class="notice">Set DISCORD_CLIENT_ID before starting OAuth.</p>'}
       </div>
-      <div class="hero-panel organizer-guide">
+      <figure class="hero-art">
+        <img src="/cover-web-ui.png" alt="Illustration of hackathon participants finding teammates">
+      </figure>
+    </section>
+    <section class="workspace intro-strip">
+      <span><strong>For organizers</strong><small>Set up the event and publish matching rounds.</small></span>
+      <span><strong>For participants</strong><small>Sign up with guided Discord forms, no pasted bios.</small></span>
+      <span><strong>For teams</strong><small>Get explainable suggestions for 3-5 person groups.</small></span>
+    </section>
+    <section class="workspace organizer-guide">
         <div class="guide-item">
           <span>1</span>
           <strong>Set up the event</strong>
@@ -66,7 +76,6 @@ export function homePage(user: OrganizerSession | null, events: EventRecord[], c
           <strong>Matches stay explainable</strong>
           <p>Recommendations show role fit, what each person adds, risks, and a concrete next step.</p>
         </div>
-      </div>
     </section>
     <section class="workspace faq">
       <div class="section-head">
@@ -106,7 +115,7 @@ export function homePage(user: OrganizerSession | null, events: EventRecord[], c
   );
 }
 
-export function eventFormPage(user: OrganizerSession): string {
+export function eventFormPage(user: OrganizerSession, csrfToken: string): string {
   const guildOptions = user.manageableGuilds
     .map((guild) => `<option value="${escapeHtml(guild.id)}">${escapeHtml(guild.name)}</option>`)
     .join("");
@@ -115,6 +124,7 @@ export function eventFormPage(user: OrganizerSession): string {
     `<section class="workspace narrow">
       <div class="section-head"><span><p class="eyebrow">Organizer setup</p><h1>Create event</h1></span></div>
       <form class="form" method="post" action="/events">
+        <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
         <label>Event name<input name="event_name" required placeholder="Spring AI Hackathon"></label>
         <label>Discord server<select name="guild_id" required>${guildOptions}</select></label>
         <label>Event format
@@ -147,7 +157,7 @@ export function eventFormPage(user: OrganizerSession): string {
   );
 }
 
-export function dashboardPage(user: OrganizerSession, event: EventRecord, participantCount: number, inviteUrl: string): string {
+export function dashboardPage(user: OrganizerSession, event: EventRecord, participantCount: number, inviteUrl: string, csrfToken: string): string {
   return page(
     `${event.eventName} - Shipmates`,
     `<section class="workspace">
@@ -164,6 +174,7 @@ export function dashboardPage(user: OrganizerSession, event: EventRecord, partic
         <h2>Matchmaking channel</h2>
         <p class="muted">Participants should use Shipmates commands in <code>#${escapeHtml(event.matchingChannelName)}</code>. The first command run in that channel connects the channel id automatically, or you can paste the id below.</p>
         <form class="form compact" method="post" action="/events/${escapeHtml(event.eventId)}/settings">
+          <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
           <label>Channel name<input name="matching_channel_name" value="${escapeHtml(event.matchingChannelName)}" required></label>
           <label>Discord channel ID<input name="matching_channel_id" value="${escapeHtml(event.matchingChannelId)}" placeholder="Auto-filled after first use"></label>
           <label>Tracks<input name="tracks" value="${escapeHtml(event.tracks.join(", "))}" placeholder="voice_ai, developer_tools, healthcare"></label>

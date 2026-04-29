@@ -16,6 +16,12 @@ function env() {
   };
 }
 
+function extractCsrf(html: string): string {
+  const match = html.match(/name="csrf_token" value="([^"]+)"/);
+  if (!match) throw new Error("Missing CSRF token");
+  return match[1];
+}
+
 describe("web routes", () => {
   it("renders the organizer entry page", async () => {
     const response = await app.request("/", {}, env());
@@ -25,6 +31,8 @@ describe("web routes", () => {
     expect(text).toContain("Shipmates");
     expect(text).toContain("Continue with Discord");
     expect(text).toContain('href="/styles.css"');
+    expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
 
   it("serves the stylesheet from the Workers assets root", async () => {
@@ -69,7 +77,61 @@ describe("web routes", () => {
     vi.unstubAllGlobals();
   });
 
+  it("marks OAuth cookies secure on HTTPS deployments", async () => {
+    const response = await app.request("https://shipmates.example/auth/discord", {}, env());
+
+    expect(response.headers.get("set-cookie")).toContain("Secure");
+  });
+
   it("lets organizers edit matchmaking channel settings", async () => {
+    const bindings = env();
+    const sessionId = await createSession(bindings.DB, {
+      organizerDiscordUserId: "org-1",
+      organizerUsername: "Organizer",
+      manageableGuilds: [{ id: "guild-1", name: "Managed" }]
+    });
+    const eventId = await createEvent(bindings.DB, {
+      organizerDiscordUserId: "org-1",
+      guildId: "guild-1",
+      guildName: "Managed",
+      eventName: "Event",
+      eventFormat: "online",
+      startDate: "",
+      endDate: "",
+      timezone: "UTC",
+      matchingChannelId: "",
+      matchingChannelName: "matchmaking",
+      signupOpen: true,
+      tracks: ["ai"]
+    });
+    const dashboard = await app.request(`/events/${eventId}`, {
+      headers: { cookie: `shipmates_session=${sessionId}` }
+    }, bindings);
+    const csrfToken = extractCsrf(await dashboard.text());
+
+    const response = await app.request(`/events/${eventId}/settings`, {
+      method: "POST",
+      headers: {
+        cookie: `shipmates_session=${sessionId}`,
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams({
+        csrf_token: csrfToken,
+        matching_channel_name: "Team Finder",
+        matching_channel_id: "222222222222222222",
+        tracks: "ai, developer_tools",
+        signup_open: "on"
+      })
+    }, bindings);
+    const event = await getEvent(bindings.DB, eventId);
+
+    expect(response.status).toBe(303);
+    expect(event?.matchingChannelName).toBe("team-finder");
+    expect(event?.matchingChannelId).toBe("222222222222222222");
+    expect(event?.tracks).toEqual(["ai", "developer_tools"]);
+  });
+
+  it("rejects organizer setting changes without a valid CSRF token", async () => {
     const bindings = env();
     const sessionId = await createSession(bindings.DB, {
       organizerDiscordUserId: "org-1",
@@ -104,11 +166,18 @@ describe("web routes", () => {
         signup_open: "on"
       })
     }, bindings);
-    const event = await getEvent(bindings.DB, eventId);
 
-    expect(response.status).toBe(303);
-    expect(event?.matchingChannelName).toBe("team-finder");
-    expect(event?.matchingChannelId).toBe("222222222222222222");
-    expect(event?.tracks).toEqual(["ai", "developer_tools"]);
+    expect(response.status).toBe(403);
+    expect((await getEvent(bindings.DB, eventId))?.matchingChannelName).toBe("matchmaking");
+  });
+
+  it("rejects oversized Discord interaction payloads before signature work", async () => {
+    const response = await app.request("/discord/interactions", {
+      method: "POST",
+      headers: { "content-length": String(65 * 1024) },
+      body: "x"
+    }, env());
+
+    expect(response.status).toBe(413);
   });
 });

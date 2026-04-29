@@ -37,7 +37,6 @@ import {
   goalMessage,
   onlineLogisticsMessage,
   reviewMessage,
-  signupDetailsModal,
   signupProfileModal
 } from "./components";
 
@@ -46,7 +45,7 @@ type DiscordInteraction = {
   guild_id?: string;
   channel_id?: string;
   channel?: { id?: string; name?: string };
-  member?: { user?: { id: string; username?: string } };
+  member?: { permissions?: string; user?: { id: string; username?: string } };
   user?: { id: string; username?: string };
   data?: {
     name?: string;
@@ -73,6 +72,16 @@ function modalValues(interaction: DiscordInteraction): Record<string, string> {
 
 function subcommandName(interaction: DiscordInteraction): string {
   return interaction.data?.options?.[0]?.name || "status";
+}
+
+function hasManageGuildPermission(interaction: DiscordInteraction): boolean {
+  const permissions = interaction.member?.permissions;
+  if (!permissions || !/^\d+$/.test(permissions)) return false;
+  return (BigInt(permissions) & 0x20n) === 0x20n;
+}
+
+function canManageEvent(event: EventRecord, interaction: DiscordInteraction): boolean {
+  return actorId(interaction) === event.organizerDiscordUserId || hasManageGuildPermission(interaction);
 }
 
 async function eventForInteraction(env: Env, interaction: DiscordInteraction): Promise<EventRecord | null> {
@@ -187,6 +196,11 @@ function applyOnlineDefaults(draft: SignupDraft): SignupDraft {
   };
 }
 
+function reviewProfileResponse(event: EventRecord, draft: SignupDraft, userId: string) {
+  const profile = participantFromDraft(draft, event.eventId, userId);
+  return reviewMessage(`Review your profile for **${event.eventName}**:\n\n${profileSummary(profile)}`);
+}
+
 async function handleSignupCommand(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this Discord server yet.");
@@ -222,7 +236,7 @@ async function handleMatchesCommand(env: Env, interaction: DiscordInteraction) {
   if (!published) {
     return ephemeralMessage("No published matching round yet. Ask an organizer to run `/matching_round publish` after enough people have signed up.");
   }
-  const roundDate = new Date(published.round.publishedAt * 1000).toISOString();
+  const roundDate = new Date(published.round.publishedAt * 1000).toISOString().replace("T", " ").replace(".000Z", " UTC");
   return ephemeralMessage(`Latest matching round: \`${roundDate}\`\n\n${teamsSummary(participant.name, published.suggestions)}`);
 }
 
@@ -243,6 +257,9 @@ async function handleMatchingRoundCommand(env: Env, interaction: DiscordInteract
   if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
   const channelGuard = await ensureMatchmakingChannel(env, event, interaction);
   if (channelGuard) return channelGuard;
+  if (!canManageEvent(event, interaction)) {
+    return ephemeralMessage("Only the event organizer or Discord server managers can run matching rounds.");
+  }
   const action = subcommandName(interaction);
   const participants = await listParticipants(env.DB, event.eventId);
 
@@ -305,39 +322,6 @@ async function handleProfileModal(env: Env, interaction: DiscordInteraction) {
   return choicesMessage(event, draft);
 }
 
-async function handleDetailsModal(env: Env, interaction: DiscordInteraction) {
-  const event = await eventForInteraction(env, interaction);
-  if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
-  const channelGuard = await ensureMatchmakingChannel(env, event, interaction);
-  if (channelGuard) return channelGuard;
-  const userId = actorId(interaction);
-  const values = modalValues(interaction);
-  const existing = (await getDraft(env.DB, event.eventId, userId)) || {};
-  const hours = Number.parseInt(values.hours_available || "0", 10);
-  if (!Number.isFinite(hours) || hours < 1 || hours > 96) {
-    return ephemeralMessage("Hours available must be a number between 1 and 96. Run `/signup` to update your draft.");
-  }
-  const draft: SignupDraft = {
-    ...existing,
-    availability: {
-      full_event: hours >= 20,
-      hours_available: hours,
-      timezone: existing.availability?.timezone,
-      working_hours: existing.availability?.working_hours
-    },
-    preferred_work_style: {
-      speed_vs_quality: normalizeChoice(existing.preferred_work_style?.speed_vs_quality, SPEED_OPTIONS, "balanced"),
-      decision_style: normalizeChoice(existing.preferred_work_style?.decision_style, DECISION_OPTIONS, "consensus"),
-      communication_style: needsOnlineLogistics(event)
-        ? normalizeChoice(existing.preferred_work_style?.communication_style, COMMUNICATION_OPTIONS, "frequent_sync")
-        : "not_collected"
-    }
-  };
-  await saveDraft(env.DB, event.eventId, userId, draft);
-  const profile = participantFromDraft(draft, event.eventId, userId);
-  return reviewMessage(`Review your profile for **${event.eventName}**:\n\n${profileSummary(profile)}`);
-}
-
 async function handleComponent(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
@@ -396,12 +380,21 @@ async function handleComponent(env: Env, interaction: DiscordInteraction) {
     const goalDraft = applyGoalDefaults(draft);
     await saveDraft(env.DB, event.eventId, userId, goalDraft);
     if (needsOnlineLogistics(event)) return onlineLogisticsMessage(applyOnlineDefaults(goalDraft));
-    return signupDetailsModal(goalDraft);
+    const reviewDraft = {
+      ...goalDraft,
+      discord_user_id: userId,
+      availability: {
+        full_event: false,
+        hours_available: 0
+      }
+    };
+    await saveDraft(env.DB, event.eventId, userId, reviewDraft);
+    return reviewProfileResponse(event, reviewDraft, userId);
   }
-  if (customId === "signup_to_details_modal") {
-    const onlineDraft = applyOnlineDefaults(draft);
+  if (customId === "signup_to_review" || customId === "signup_to_details_modal") {
+    const onlineDraft = { ...applyOnlineDefaults(draft), discord_user_id: userId };
     await saveDraft(env.DB, event.eventId, userId, onlineDraft);
-    return signupDetailsModal(onlineDraft);
+    return reviewProfileResponse(event, onlineDraft, userId);
   }
   if (customId === "signup_edit") return signupProfileModal(draft);
   if (customId === "signup_cancel") {
@@ -437,7 +430,6 @@ export async function handleDiscordInteraction(env: Env, interaction: DiscordInt
   if (interaction.type === 3) return handleComponent(env, interaction);
   if (interaction.type === 5) {
     if (interaction.data?.custom_id === "signup_profile") return handleProfileModal(env, interaction);
-    if (interaction.data?.custom_id === "signup_details") return handleDetailsModal(env, interaction);
   }
   return ephemeralMessage("Unsupported interaction.");
 }
