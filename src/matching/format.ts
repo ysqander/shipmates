@@ -28,6 +28,16 @@ export function parseList(value = ""): string[] {
     .filter(Boolean);
 }
 
+export function normalizeChannelName(value = "matchmaking"): string {
+  const normalized = value
+    .trim()
+    .toLowerCase()
+    .replace(/^#+/, "")
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return normalized || "matchmaking";
+}
+
 export function parseProofLinks(value = ""): ProofLink[] {
   return parseList(value)
     .filter((url) => isValidHttpUrl(url))

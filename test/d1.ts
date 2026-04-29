@@ -130,11 +130,26 @@ export class TestD1Database {
         end_date: values[7],
         timezone: values[8],
         matching_channel_id: values[9],
-        signup_open: values[10]
+        matching_channel_name: values[10],
+        signup_open: values[11]
       };
       const existing = this.events.find((event) => event.guild_id === row.guild_id);
       if (existing) Object.assign(existing, row, { event_id: existing.event_id });
       else this.events.push(row);
+      return;
+    }
+    if (sql.includes("UPDATE events") && sql.includes("matching_channel_name")) {
+      const existing = this.events.find((event) => event.event_id === values[3]);
+      if (existing) {
+        existing.matching_channel_name = values[0];
+        existing.matching_channel_id = values[1];
+        existing.signup_open = values[2];
+      }
+      return;
+    }
+    if (sql.includes("UPDATE events SET matching_channel_id")) {
+      const existing = this.events.find((event) => event.event_id === values[1]);
+      if (existing) existing.matching_channel_id = values[0];
       return;
     }
     if (sql.startsWith("DELETE FROM event_tracks")) {

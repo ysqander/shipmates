@@ -14,6 +14,7 @@ type EventRow = {
   end_date: string;
   timezone: string;
   matching_channel_id: string;
+  matching_channel_name?: string;
   signup_open: number;
 };
 
@@ -59,6 +60,10 @@ type MatchingRoundSuggestionRow = {
   suggestions_json: string;
   round_id: string;
   published_at: number;
+};
+
+type CreateEventInput = Omit<EventRecord, "eventId" | "matchingChannelName"> & {
+  matchingChannelName?: string;
 };
 
 function nowSeconds(): number {
@@ -114,6 +119,7 @@ async function parseEvent(db: D1Database, row: EventRow): Promise<EventRecord> {
     endDate: row.end_date,
     timezone: row.timezone,
     matchingChannelId: row.matching_channel_id,
+    matchingChannelName: row.matching_channel_name || "matchmaking",
     signupOpen: Boolean(row.signup_open),
     tracks: await eventTracks(db, row.event_id)
   };
@@ -200,15 +206,15 @@ export async function getSession(db: D1Database, sessionId: string | undefined):
 
 export async function createEvent(
   db: D1Database,
-  input: Omit<EventRecord, "eventId">
+  input: CreateEventInput
 ): Promise<string> {
   const eventId = randomId("evt");
   await db
     .prepare(
       `INSERT INTO events (
         event_id, organizer_discord_user_id, guild_id, guild_name, event_name,
-        event_format, start_date, end_date, timezone, matching_channel_id, signup_open
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        event_format, start_date, end_date, timezone, matching_channel_id, matching_channel_name, signup_open
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(guild_id) DO UPDATE SET
         organizer_discord_user_id = excluded.organizer_discord_user_id,
         guild_name = excluded.guild_name,
@@ -218,6 +224,7 @@ export async function createEvent(
         end_date = excluded.end_date,
         timezone = excluded.timezone,
         matching_channel_id = excluded.matching_channel_id,
+        matching_channel_name = excluded.matching_channel_name,
         signup_open = excluded.signup_open,
         updated_at = unixepoch()`
     )
@@ -232,6 +239,7 @@ export async function createEvent(
       input.endDate,
       input.timezone,
       input.matchingChannelId,
+      input.matchingChannelName || "matchmaking",
       input.signupOpen ? 1 : 0
     )
     .run();
@@ -261,6 +269,37 @@ export async function getEvent(db: D1Database, eventId: string): Promise<EventRe
 export async function getEventByGuild(db: D1Database, guildId: string): Promise<EventRecord | null> {
   const row = await db.prepare("SELECT * FROM events WHERE guild_id = ?").bind(guildId).first<EventRow>();
   return row ? parseEvent(db, row) : null;
+}
+
+export async function updateEventSetup(
+  db: D1Database,
+  eventId: string,
+  input: {
+    matchingChannelName: string;
+    matchingChannelId: string;
+    signupOpen: boolean;
+    tracks: string[];
+  }
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE events
+       SET matching_channel_name = ?,
+           matching_channel_id = ?,
+           signup_open = ?,
+           updated_at = unixepoch()
+       WHERE event_id = ?`
+    )
+    .bind(input.matchingChannelName, input.matchingChannelId, input.signupOpen ? 1 : 0, eventId)
+    .run();
+  await db.prepare("DELETE FROM event_tracks WHERE event_id = ?").bind(eventId).run();
+  for (const track of input.tracks) {
+    await db.prepare("INSERT OR IGNORE INTO event_tracks (event_id, track) VALUES (?, ?)").bind(eventId, track).run();
+  }
+}
+
+export async function bindEventMatchingChannel(db: D1Database, eventId: string, channelId: string): Promise<void> {
+  await db.prepare("UPDATE events SET matching_channel_id = ?, updated_at = unixepoch() WHERE event_id = ?").bind(channelId, eventId).run();
 }
 
 export async function countParticipants(db: D1Database, eventId: string): Promise<number> {

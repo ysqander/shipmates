@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { countParticipants, createEvent, createSession, getEvent, getEventsForOrganizer, getSession } from "../db/repository";
-import { parseList } from "../matching/format";
+import { countParticipants, createEvent, createSession, getEvent, getEventsForOrganizer, getSession, updateEventSetup } from "../db/repository";
+import { normalizeChannelName, parseList } from "../matching/format";
 import type { Env, OrganizerSession } from "../types";
 import { clearStateCookie, parseCookies, sessionCookie, stateCookie } from "./cookies";
 import { dashboardPage, eventFormPage, homePage } from "./html";
@@ -95,10 +95,26 @@ export function webRoutes(): Hono<HonoEnv> {
       endDate: String(form.get("end_date") || ""),
       timezone: String(form.get("timezone") || "UTC").trim() || "UTC",
       matchingChannelId: String(form.get("matching_channel_id") || "").trim(),
+      matchingChannelName: normalizeChannelName(String(form.get("matching_channel_name") || "matchmaking")),
       signupOpen: form.get("signup_open") === "on",
       tracks: parseList(String(form.get("tracks") || ""))
     });
     return redirect(`/events/${eventId}`);
+  });
+
+  app.post("/events/:eventId/settings", async (c) => {
+    const session = c.get("session");
+    if (!session) return redirect("/");
+    const event = await getEvent(c.env.DB, c.req.param("eventId"));
+    if (!event || event.organizerDiscordUserId !== session.organizerDiscordUserId) return c.text("Event not found", 404);
+    const form = await c.req.formData();
+    await updateEventSetup(c.env.DB, event.eventId, {
+      matchingChannelName: normalizeChannelName(String(form.get("matching_channel_name") || event.matchingChannelName)),
+      matchingChannelId: String(form.get("matching_channel_id") || "").trim(),
+      signupOpen: form.get("signup_open") === "on",
+      tracks: parseList(String(form.get("tracks") || ""))
+    });
+    return redirect(`/events/${event.eventId}`);
   });
 
   app.get("/events/:eventId", async (c) => {

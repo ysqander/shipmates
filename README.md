@@ -39,7 +39,7 @@ Run locally:
 npm run dev
 ```
 
-Open `http://127.0.0.1:8787`, log in with Discord, create an event, and install the app to the selected server.
+Open `http://127.0.0.1:8787`, log in with Discord, create an event, choose a matchmaking channel name such as `matchmaking`, and install the app to the selected server.
 
 ## Discord setup
 
@@ -71,6 +71,8 @@ Commands:
 - `/matching_round publish` snapshots confirmed profiles and publishes private team suggestions.
 - `/matching_round status` shows the latest published matching round.
 - `/event_status` shows the current server's event configuration privately.
+
+Organizers should create the configured channel, for example `#matchmaking`, and ask participants to use Shipmates commands there. The first command run in a channel whose name matches the organizer setting stores the Discord channel id; after that, Shipmates asks users to move to that dedicated channel if they run commands elsewhere.
 
 ## Deploy
 

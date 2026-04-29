@@ -1,4 +1,5 @@
 import {
+  bindEventMatchingChannel,
   countParticipants,
   createMatchingRound,
   deleteDraft,
@@ -19,6 +20,7 @@ import {
   TIMEZONE_OPTIONS,
   WORKING_HOURS_OPTIONS,
   invalidProofLinks,
+  normalizeChannelName,
   normalizeChoice,
   parseBuildExamples,
   parseList,
@@ -42,6 +44,8 @@ import {
 type DiscordInteraction = {
   type: number;
   guild_id?: string;
+  channel_id?: string;
+  channel?: { id?: string; name?: string };
   member?: { user?: { id: string; username?: string } };
   user?: { id: string; username?: string };
   data?: {
@@ -73,6 +77,34 @@ function subcommandName(interaction: DiscordInteraction): string {
 
 async function eventForInteraction(env: Env, interaction: DiscordInteraction): Promise<EventRecord | null> {
   return interaction.guild_id ? getEventByGuild(env.DB, interaction.guild_id) : null;
+}
+
+function channelReference(event: EventRecord): string {
+  return event.matchingChannelId ? `<#${event.matchingChannelId}>` : `#${event.matchingChannelName}`;
+}
+
+async function ensureMatchmakingChannel(env: Env, event: EventRecord, interaction: DiscordInteraction) {
+  if (event.matchingChannelId) {
+    if (interaction.channel_id && interaction.channel_id === event.matchingChannelId) return null;
+    if (!interaction.channel_id) return null;
+    return ephemeralMessage(`Use Shipmates in ${channelReference(event)} for this event.`);
+  }
+
+  const currentChannelId = interaction.channel_id || interaction.channel?.id || "";
+  const currentChannelName = normalizeChannelName(interaction.channel?.name || "");
+  if (!currentChannelId && !interaction.channel?.name) return null;
+  if (currentChannelId && currentChannelName === event.matchingChannelName) {
+    await bindEventMatchingChannel(env.DB, event.eventId, currentChannelId);
+    event.matchingChannelId = currentChannelId;
+    return null;
+  }
+
+  if (!interaction.channel?.name) {
+    return ephemeralMessage(
+      `Use Shipmates in #${event.matchingChannelName}. If this is already that channel, paste its Discord channel ID into the organizer dashboard.`
+    );
+  }
+  return ephemeralMessage(`Use Shipmates in #${event.matchingChannelName}. This keeps participant profiles and matching rounds in one place.`);
 }
 
 function needsOnlineLogistics(event: EventRecord): boolean {
@@ -158,6 +190,8 @@ function applyOnlineDefaults(draft: SignupDraft): SignupDraft {
 async function handleSignupCommand(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this Discord server yet.");
+  const channelGuard = await ensureMatchmakingChannel(env, event, interaction);
+  if (channelGuard) return channelGuard;
   if (!event.signupOpen) return ephemeralMessage(`Signup is closed for **${event.eventName}**.`);
   const userId = actorId(interaction);
   const activeDraft = await getDraft(env.DB, event.eventId, userId);
@@ -169,6 +203,8 @@ async function handleSignupCommand(env: Env, interaction: DiscordInteraction) {
 async function handleProfileCommand(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
+  const channelGuard = await ensureMatchmakingChannel(env, event, interaction);
+  if (channelGuard) return channelGuard;
   const participant = await getParticipantByDiscordUser(env.DB, event.eventId, actorId(interaction));
   if (!participant) return ephemeralMessage("No profile found. Run `/signup` first.");
   return ephemeralMessage(profileSummary(participant));
@@ -177,6 +213,8 @@ async function handleProfileCommand(env: Env, interaction: DiscordInteraction) {
 async function handleMatchesCommand(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
+  const channelGuard = await ensureMatchmakingChannel(env, event, interaction);
+  if (channelGuard) return channelGuard;
   const userId = actorId(interaction);
   const participant = await getParticipantByDiscordUser(env.DB, event.eventId, userId);
   if (!participant) return ephemeralMessage("No profile found. Run `/signup` first.");
@@ -191,16 +229,20 @@ async function handleMatchesCommand(env: Env, interaction: DiscordInteraction) {
 async function handleEventStatusCommand(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
+  const channelGuard = await ensureMatchmakingChannel(env, event, interaction);
+  if (channelGuard) return channelGuard;
   const status = event.signupOpen ? "open" : "closed";
   const total = await countParticipants(env.DB, event.eventId);
   return ephemeralMessage(
-    `**${event.eventName}**\nFormat: \`${event.eventFormat}\`\nSignup: \`${status}\`\nParticipants: \`${total}\`\nMatching channel: \`${event.matchingChannelId || "not set"}\``
+    `**${event.eventName}**\nFormat: \`${event.eventFormat}\`\nSignup: \`${status}\`\nParticipants: \`${total}\`\nMatchmaking channel: ${channelReference(event)}`
   );
 }
 
 async function handleMatchingRoundCommand(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
+  const channelGuard = await ensureMatchmakingChannel(env, event, interaction);
+  if (channelGuard) return channelGuard;
   const action = subcommandName(interaction);
   const participants = await listParticipants(env.DB, event.eventId);
 
@@ -241,6 +283,8 @@ async function handleMatchingRoundCommand(env: Env, interaction: DiscordInteract
 async function handleProfileModal(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
+  const channelGuard = await ensureMatchmakingChannel(env, event, interaction);
+  if (channelGuard) return channelGuard;
   const userId = actorId(interaction);
   const values = modalValues(interaction);
   const existing = (await getDraft(env.DB, event.eventId, userId)) || {};
@@ -264,6 +308,8 @@ async function handleProfileModal(env: Env, interaction: DiscordInteraction) {
 async function handleDetailsModal(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
+  const channelGuard = await ensureMatchmakingChannel(env, event, interaction);
+  if (channelGuard) return channelGuard;
   const userId = actorId(interaction);
   const values = modalValues(interaction);
   const existing = (await getDraft(env.DB, event.eventId, userId)) || {};
@@ -295,6 +341,8 @@ async function handleDetailsModal(env: Env, interaction: DiscordInteraction) {
 async function handleComponent(env: Env, interaction: DiscordInteraction) {
   const event = await eventForInteraction(env, interaction);
   if (!event) return ephemeralMessage("No Shipmates event is configured for this server.");
+  const channelGuard = await ensureMatchmakingChannel(env, event, interaction);
+  if (channelGuard) return channelGuard;
   const userId = actorId(interaction);
   const customId = interaction.data?.custom_id || "";
   const draft = (await getDraft(env.DB, event.eventId, userId)) || {};

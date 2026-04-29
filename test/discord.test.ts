@@ -1,6 +1,6 @@
 import nacl from "tweetnacl";
 import { describe, expect, it } from "vitest";
-import { createEvent, getDraft, saveDraft, upsertParticipant } from "../src/db/repository";
+import { createEvent, getDraft, getEvent, saveDraft, upsertParticipant } from "../src/db/repository";
 import { handleDiscordInteraction } from "../src/discord/interactions";
 import { verifyDiscordRequest } from "../src/discord/verify";
 import type { Participant } from "../src/types";
@@ -217,6 +217,55 @@ describe("Discord interactions", () => {
       }
     });
     expect((badHours as any).data.content).toContain("between 1 and 96");
+  });
+
+  it("binds and enforces the dedicated matchmaking channel", async () => {
+    const bindings = env();
+    const eventId = await createEvent(bindings.DB, {
+      organizerDiscordUserId: "org",
+      guildId: "guild-1",
+      guildName: "Guild",
+      eventName: "Event",
+      eventFormat: "online",
+      startDate: "",
+      endDate: "",
+      timezone: "UTC",
+      matchingChannelId: "",
+      matchingChannelName: "matchmaking",
+      signupOpen: true,
+      tracks: ["ai"]
+    });
+
+    const wrongChannel = await handleDiscordInteraction(bindings as never, {
+      type: 2,
+      guild_id: "guild-1",
+      channel_id: "111111111111111111",
+      channel: { id: "111111111111111111", name: "general" },
+      member: { user: { id: "user-1" } },
+      data: { name: "event_status" }
+    });
+    expect((wrongChannel as any).data.content).toContain("Use Shipmates in #matchmaking");
+
+    const bound = await handleDiscordInteraction(bindings as never, {
+      type: 2,
+      guild_id: "guild-1",
+      channel_id: "222222222222222222",
+      channel: { id: "222222222222222222", name: "matchmaking" },
+      member: { user: { id: "user-1" } },
+      data: { name: "event_status" }
+    });
+    expect((bound as any).data.content).toContain("<#222222222222222222>");
+    expect((await getEvent(bindings.DB, eventId))?.matchingChannelId).toBe("222222222222222222");
+
+    const afterBindWrongChannel = await handleDiscordInteraction(bindings as never, {
+      type: 2,
+      guild_id: "guild-1",
+      channel_id: "333333333333333333",
+      channel: { id: "333333333333333333", name: "matchmaking" },
+      member: { user: { id: "user-1" } },
+      data: { name: "profile" }
+    });
+    expect((afterBindWrongChannel as any).data.content).toContain("<#222222222222222222>");
   });
 
   it("preserves existing profile choices when editing signup", async () => {

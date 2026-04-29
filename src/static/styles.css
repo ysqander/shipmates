@@ -249,6 +249,16 @@ h2 {
   padding: 24px;
 }
 
+.form.compact {
+  margin-top: 18px;
+  padding: 18px;
+}
+
+.muted,
+.advanced {
+  color: var(--muted);
+}
+
 label {
   display: grid;
   gap: 8px;

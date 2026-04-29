@@ -20,6 +20,7 @@ export type EventRecord = {
   endDate: string;
   timezone: string;
   matchingChannelId: string;
+  matchingChannelName: string;
   signupOpen: boolean;
   tracks: string[];
 };

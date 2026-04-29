@@ -130,8 +130,9 @@ export function eventFormPage(user: OrganizerSession): string {
         </div>
         <div class="grid-two">
           <label>Timezone<input name="timezone" value="UTC"></label>
-          <label>Matching channel ID<input name="matching_channel_id" placeholder="Optional"></label>
+          <label>Matchmaking channel name<input name="matching_channel_name" value="matchmaking" placeholder="matchmaking"></label>
         </div>
+        <label class="advanced">Discord channel ID<input name="matching_channel_id" placeholder="Optional, auto-filled after first use in the named channel"></label>
         <label>Tracks<input name="tracks" placeholder="voice_ai, developer_tools, healthcare"></label>
         <label class="check"><input type="checkbox" name="signup_open" checked> Signup is open</label>
         ${
@@ -160,11 +161,23 @@ export function dashboardPage(user: OrganizerSession, event: EventRecord, partic
         <div><small>Format</small><strong>${escapeHtml(formatEventFormat(event.eventFormat))}</strong></div>
       </div>
       <div class="details">
+        <h2>Matchmaking channel</h2>
+        <p class="muted">Participants should use Shipmates commands in <code>#${escapeHtml(event.matchingChannelName)}</code>. The first command run in that channel connects the channel id automatically, or you can paste the id below.</p>
+        <form class="form compact" method="post" action="/events/${escapeHtml(event.eventId)}/settings">
+          <label>Channel name<input name="matching_channel_name" value="${escapeHtml(event.matchingChannelName)}" required></label>
+          <label>Discord channel ID<input name="matching_channel_id" value="${escapeHtml(event.matchingChannelId)}" placeholder="Auto-filled after first use"></label>
+          <label>Tracks<input name="tracks" value="${escapeHtml(event.tracks.join(", "))}" placeholder="voice_ai, developer_tools, healthcare"></label>
+          <label class="check"><input type="checkbox" name="signup_open" ${event.signupOpen ? "checked" : ""}> Signup is open</label>
+          <button class="button secondary" type="submit">Save settings</button>
+        </form>
+      </div>
+      <div class="details">
         <h2>Event configuration</h2>
         <dl>
           <dt>Format</dt><dd>${escapeHtml(formatEventFormat(event.eventFormat))}</dd>
           <dt>Dates</dt><dd>${escapeHtml(event.startDate || "Not set")} - ${escapeHtml(event.endDate || "Not set")}</dd>
           <dt>Timezone</dt><dd>${escapeHtml(event.timezone)}</dd>
+          <dt>Matchmaking channel</dt><dd>#${escapeHtml(event.matchingChannelName)} ${event.matchingChannelId ? `(<code>${escapeHtml(event.matchingChannelId)}</code>)` : "(not connected yet)"}</dd>
           <dt>Tracks</dt><dd>${escapeHtml(event.tracks.join(", ") || "No tracks configured")}</dd>
         </dl>
       </div>
@@ -172,9 +185,9 @@ export function dashboardPage(user: OrganizerSession, event: EventRecord, partic
         <h2>Setup checklist</h2>
         <ol class="setup-list">
           <li><span>1</span><p>Install the Discord app in <strong>${escapeHtml(event.guildName)}</strong>.</p></li>
-          <li><span>2</span><p>Run <code>/event_status</code> in Discord to confirm this event is connected.</p></li>
-          <li><span>3</span><p>Share <code>/signup</code> with participants while signup is ${event.signupOpen ? "open" : "closed"}.</p></li>
-          <li><span>4</span><p>Use <code>/matches</code> privately after enough participants have confirmed profiles.</p></li>
+          <li><span>2</span><p>Create <code>#${escapeHtml(event.matchingChannelName)}</code> in Discord, then run <code>/event_status</code> there to connect it.</p></li>
+          <li><span>3</span><p>Share <code>/signup</code> in <code>#${escapeHtml(event.matchingChannelName)}</code> while signup is ${event.signupOpen ? "open" : "closed"}.</p></li>
+          <li><span>4</span><p>Run <code>/matching_round publish</code>, then participants use <code>/matches</code> privately in the same channel.</p></li>
         </ol>
       </div>
     </section>`,

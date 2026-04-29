@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createEvent, createSession, getEvent } from "../src/db/repository";
 import app from "../src/index";
 import { TestD1Database } from "./d1";
 
@@ -63,7 +64,51 @@ describe("web routes", () => {
     expect(callback.status).toBe(303);
     expect(text).toContain("Managed");
     expect(text).toContain("Event format");
+    expect(text).toContain("Matchmaking channel name");
     expect(text).not.toContain("Readonly");
     vi.unstubAllGlobals();
+  });
+
+  it("lets organizers edit matchmaking channel settings", async () => {
+    const bindings = env();
+    const sessionId = await createSession(bindings.DB, {
+      organizerDiscordUserId: "org-1",
+      organizerUsername: "Organizer",
+      manageableGuilds: [{ id: "guild-1", name: "Managed" }]
+    });
+    const eventId = await createEvent(bindings.DB, {
+      organizerDiscordUserId: "org-1",
+      guildId: "guild-1",
+      guildName: "Managed",
+      eventName: "Event",
+      eventFormat: "online",
+      startDate: "",
+      endDate: "",
+      timezone: "UTC",
+      matchingChannelId: "",
+      matchingChannelName: "matchmaking",
+      signupOpen: true,
+      tracks: ["ai"]
+    });
+
+    const response = await app.request(`/events/${eventId}/settings`, {
+      method: "POST",
+      headers: {
+        cookie: `shipmates_session=${sessionId}`,
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams({
+        matching_channel_name: "Team Finder",
+        matching_channel_id: "222222222222222222",
+        tracks: "ai, developer_tools",
+        signup_open: "on"
+      })
+    }, bindings);
+    const event = await getEvent(bindings.DB, eventId);
+
+    expect(response.status).toBe(303);
+    expect(event?.matchingChannelName).toBe("team-finder");
+    expect(event?.matchingChannelId).toBe("222222222222222222");
+    expect(event?.tracks).toEqual(["ai", "developer_tools"]);
   });
 });
