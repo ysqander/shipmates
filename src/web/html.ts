@@ -57,7 +57,7 @@ export function aboutPage(user?: OrganizerSession | null): string {
           <h2>Built by Alex Adamov</h2>
         </div>
         <div class="story-copy">
-          <p>I am Alex Adamov, building as <a href="https://github.com/ysqander">ysqander</a> on GitHub. I work on AI-native tools and practical workflows, with public projects around coding agents, research assistants, interview coaching, and interactive technical demos.</p>
+          <p>I am Alex Adamov, building as <a href="https://github.com/ysqander">ysqander</a> on GitHub and <a href="https://x.com/Ysqander">@Ysqander</a> on X. You can also find me on <a href="https://www.linkedin.com/in/alex-adamov">LinkedIn</a>. I work on AI-native tools and practical workflows, with public projects around coding agents, research assistants, interview coaching, and interactive technical demos.</p>
           <p>I also lead <a href="https://verthandi-ai.com">Verthandi AI</a>, where I build source-backed, reviewable AI workflows for M&amp;A, advisory, and investment teams. Before that, I spent twelve years inside private equity, strategy consulting, and corporate transformation.</p>
         </div>
       </div>
